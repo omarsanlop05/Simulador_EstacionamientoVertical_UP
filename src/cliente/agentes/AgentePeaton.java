@@ -12,22 +12,28 @@ public class AgentePeaton extends AgentePiso {
 
     @Override
     public void run() {
+        boolean tieneCp = false;
         try {
             // 1. Caseta peatonal (Cp -> Cp'): entra solo por el piso 1 y espera
             // afuera si el aforo a pie del piso ya está lleno
             estadoActual = EstadoBPMN.ESPERANDO_CASETA_PEATONAL;
-            recursos.aforoPeatones.entrar();
+            entrarAforo();
             maestro.pedir("CP");
+            tieneCp = true;
             dormir(config.timerCaseta / 2);
             maestro.soltar("CP");
+            tieneCp = false;
 
             // 2. Visita a la universidad a pie por Xwalk1 y el elevador
             visitarUniversidad(recursos.cruceX1);
-            recursos.aforoPeatones.salir();
+            salirAforo();
 
             estadoActual = EstadoBPMN.FINALIZADO;
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
+        } finally {
+            if (tieneCp) maestro.soltar("CP");
+            salirAforo();
         }
     }
 }

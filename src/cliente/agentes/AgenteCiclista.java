@@ -13,14 +13,20 @@ public class AgenteCiclista extends AgentePiso {
 
     @Override
     public void run() {
+        boolean tieneCv = false;
+        boolean tieneCs = false;
+        boolean tieneCb = false;
+        boolean tieneQ = false;
         try {
             if (fase == Fase.ENTRADA) {
                 // Caseta vehicular de entrada (compartida con autos)
                 estadoActual = EstadoBPMN.ESPERANDO_CASETA_ENTRADA;
                 maestro.pedir("CV");
+                tieneCv = true;
                 estadoActual = EstadoBPMN.CRUZANDO_CASETA_ENTRADA;
                 dormir(config.timerCaseta);
                 maestro.soltar("CV");
+                tieneCv = false;
                 fase = Fase.SUBIENDO;
             }
 
@@ -28,19 +34,25 @@ public class AgenteCiclista extends AgentePiso {
                 // Cupo en la zona de bicis de este piso
                 estadoActual = EstadoBPMN.CONSULTANDO_CUPO_TCP;
                 boolean lugar = recursos.cbCubiculosBici.intentarEntrar();
+                if (lugar) {
+                    tieneCb = true;
+                }
                 if (!lugar && piso() < pisos()) {
                     estadoActual = EstadoBPMN.CIRCULANDO_CALLE;
                     recursos.qCallePiso.entrar();
+                    tieneQ = true;
                     dormir(config.timerCirculacion);
                     cruzarVehiculo();
                     estadoActual = EstadoBPMN.SUBIENDO_RAMPA;
                     dormir(config.timerCirculacion);
                     recursos.qCallePiso.salir();
+                    tieneQ = false;
                     migrar(piso() + 1, Fase.SUBIENDO);
                     return;
                 }
                 if (!lugar) {
                     recursos.cbCubiculosBici.entrar(); // último piso: espera lugar
+                    tieneCb = true;
                 }
 
                 // Cruza de forma adaptativa y estaciona la bici
@@ -49,21 +61,24 @@ public class AgenteCiclista extends AgentePiso {
                 dormir(config.timerEstacionar);
 
                 estadoActual = EstadoBPMN.BICICLETA_ESTACIONADA;
-                recursos.aforoPeatones.entrar();
+                entrarAforo();
                 visitarUniversidad(recursos.cruceX2);
-                recursos.aforoPeatones.salir();
+                salirAforo();
 
                 // Retiro de la bici
                 estadoActual = EstadoBPMN.SALIENDO_BICI;
                 saliendo = true;
                 recursos.cbCubiculosBici.salir();
+                tieneCb = false;
 
                 estadoActual = EstadoBPMN.CIRCULANDO_CALLE;
                 recursos.qCallePiso.entrar();
+                tieneQ = true;
                 dormir(config.timerCirculacion);
             } else {
                 estadoActual = EstadoBPMN.CIRCULANDO_CALLE;
                 recursos.qCallePiso.entrar();
+                tieneQ = true;
                 dormir(config.timerCirculacion);
             }
 
@@ -71,19 +86,29 @@ public class AgenteCiclista extends AgentePiso {
             if (piso() == 1) {
                 estadoActual = EstadoBPMN.ESPERANDO_CASETA_SALIDA;
                 maestro.pedir("CS");
+                tieneCs = true;
                 estadoActual = EstadoBPMN.CRUZANDO_CASETA_SALIDA;
                 dormir(config.timerCaseta);
                 maestro.soltar("CS");
+                tieneCs = false;
                 recursos.qCallePiso.salir();
+                tieneQ = false;
                 estadoActual = EstadoBPMN.FINALIZADO;
             } else {
                 estadoActual = EstadoBPMN.BAJANDO_RAMPA;
                 dormir(config.timerCirculacion);
                 recursos.qCallePiso.salir();
+                tieneQ = false;
                 migrar(piso() - 1, Fase.BAJANDO);
             }
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
+        } finally {
+            if (tieneCb) recursos.cbCubiculosBici.salir();
+            if (tieneQ) recursos.qCallePiso.salir();
+            salirAforo();
+            if (tieneCv) maestro.soltar("CV");
+            if (tieneCs) maestro.soltar("CS");
         }
     }
 
@@ -91,23 +116,34 @@ public class AgenteCiclista extends AgentePiso {
     // abierta; si no, toma la calle Q y cruza como vehículo.
     private void cruzarAdaptativo() throws InterruptedException {
         if (recursos.cruceX1.intentarEntrarPeaton()) {
-            estadoActual = EstadoBPMN.CRUZANDO_COMO_PEATON;
-            dormir(config.timerCruce);
-            recursos.cruceX1.salirPeaton();
+            try {
+                estadoActual = EstadoBPMN.CRUZANDO_COMO_PEATON;
+                dormir(config.timerCruce);
+            } finally {
+                recursos.cruceX1.salirPeaton();
+            }
             return;
         }
 
         recursos.qCallePiso.entrar();
         try {
-            if (recursos.cruceX1.intentarEntrarAuto()) {
-                estadoActual = EstadoBPMN.CRUZANDO_COMO_VEHICULO;
-            } else {
-                estadoActual = EstadoBPMN.ESPERANDO_CRUCE;
-                recursos.cruceX1.entrarAuto();
-                estadoActual = EstadoBPMN.CRUZANDO_COMO_VEHICULO;
+            boolean enCruce = false;
+            try {
+                if (recursos.cruceX1.intentarEntrarAuto()) {
+                    enCruce = true;
+                    estadoActual = EstadoBPMN.CRUZANDO_COMO_VEHICULO;
+                } else {
+                    estadoActual = EstadoBPMN.ESPERANDO_CRUCE;
+                    recursos.cruceX1.entrarAuto();
+                    enCruce = true;
+                    estadoActual = EstadoBPMN.CRUZANDO_COMO_VEHICULO;
+                }
+                dormir(config.timerCruce);
+            } finally {
+                if (enCruce) {
+                    recursos.cruceX1.salirAuto();
+                }
             }
-            dormir(config.timerCruce);
-            recursos.cruceX1.salirAuto();
         } finally {
             recursos.qCallePiso.salir();
         }

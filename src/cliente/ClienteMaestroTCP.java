@@ -2,15 +2,36 @@ package cliente;
 
 import java.io.*;
 import java.net.Socket;
+import java.nio.charset.StandardCharsets;
+import java.util.List;
+import java.util.Locale;
 
-// Cliente del piso: mantiene una conexión persistente con el sistema maestro
-// para pedir y soltar sus recursos globales (casetas, cupo Ap, cabina del elevador).
-// Si el maestro no responde o la conexión cae, reintenta hasta lograrlo.
+// Cliente del piso: mantiene una conexión persistente UTF-8 con el maestro
+// para recursos globales, migraciones, sincronización de escena y control (pausa/velocidad).
 public class ClienteMaestroTCP {
+
+    public static class EstadoControl {
+        public final double factor;
+        public final boolean pausado;
+        public final boolean detenido;
+
+        public EstadoControl(double factor, boolean pausado, boolean detenido) {
+            this.factor = factor;
+            this.pausado = pausado;
+            this.detenido = detenido;
+        }
+    }
+
     private final String host;
     private final int puerto;
-    private int idPiso = -1;
-    private int mCubiculosAuto;
+    private final Object lockSocket = new Object();
+    private final Object lockControl = new Object();
+
+    private volatile int idPiso = -1;
+    private volatile int mCubiculosAuto;
+    private volatile double ultimoFactor = 1.0;
+    private volatile boolean pausado;
+    private volatile boolean detenido;
 
     private Socket socket;
     private PrintWriter out;
@@ -21,52 +42,71 @@ public class ClienteMaestroTCP {
         this.puerto = puerto;
     }
 
-    // Reintenta hasta que el maestro registre este piso.
-    public synchronized void conectar(int mCubiculosAuto) throws InterruptedException {
+    // Reintenta hasta conectar y registrar el piso (sin retener lockSocket durante el sleep).
+    public void conectar(int mCubiculosAuto) throws InterruptedException {
         this.mCubiculosAuto = mCubiculosAuto;
-        while (idPiso <= 0) {
-            try {
-                socket = new Socket(host, puerto);
-                socket.setSoTimeout(3000);
-                out = new PrintWriter(socket.getOutputStream(), true);
-                in = new BufferedReader(new InputStreamReader(socket.getInputStream()));
-                String respuesta = enviarLinea("REGISTRAR_PISO:" + mCubiculosAuto);
-                if (respuesta != null && respuesta.startsWith("PISO:")) {
-                    idPiso = Integer.parseInt(respuesta.substring(5));
+        while (!detenido) {
+            synchronized (lockSocket) {
+                if (socket != null && !socket.isClosed() && idPiso > 0) {
                     return;
                 }
-            } catch (IOException e) {
-                cerrar();
+                try {
+                    Socket s = new Socket(host, puerto);
+                    s.setSoTimeout(3000);
+                    PrintWriter pw = new PrintWriter(
+                            new OutputStreamWriter(s.getOutputStream(), StandardCharsets.UTF_8), true);
+                    BufferedReader br = new BufferedReader(
+                            new InputStreamReader(s.getInputStream(), StandardCharsets.UTF_8));
+                    socket = s;
+                    out = pw;
+                    in = br;
+
+                    String respuesta = enviarLineaInterno("REGISTRAR_PISO:" + mCubiculosAuto);
+                    if (respuesta != null && respuesta.startsWith("PISO:")) {
+                        int asignado = Integer.parseInt(respuesta.substring(5).trim());
+                        if (asignado > 0) {
+                            idPiso = asignado;
+                            return;
+                        }
+                    }
+                } catch (IOException | NumberFormatException e) {
+                    cerrarSocketInterno();
+                }
+                cerrarSocketInterno();
             }
-            cerrar();
             Thread.sleep(1000);
         }
+        throw new InterruptedException("Cliente detenido durante la conexión");
     }
 
-    // PEDIR con reintento (polling): regresa cuando el maestro otorga el recurso.
-    // El sleep queda fuera del bloqueo del socket para no congelar los SOLTAR.
+    // PEDIR con reintento (polling): respeta pausa y detención sin bloquear SOLTAR.
     public void pedir(String buffer) throws InterruptedException {
-        while (true) {
-            if (socket == null) {
+        while (!detenido) {
+            esperarSiPausado();
+            if (!estaConectado()) {
                 conectar(mCubiculosAuto);
+                if (detenido) {
+                    break;
+                }
             }
             if ("OK".equals(enviarLinea("PEDIR:" + buffer))) {
                 return;
             }
             Thread.sleep(150);
         }
+        throw new InterruptedException("Cliente detenido esperando recurso " + buffer);
     }
 
     // SOLTAR es de mejor esfuerzo: si la conexión cayó, el maestro ya liberó el recurso.
     public void soltar(String buffer) {
-        if (socket != null) {
+        if (estaConectado()) {
             enviarLinea("SOLTAR:" + buffer);
         }
     }
 
     // Un solo intento de PEDIR (sin reintento): true si el maestro lo otorga.
     public boolean intentar(String buffer) {
-        return "OK".equals(enviarLinea("PEDIR:" + buffer));
+        return !detenido && "OK".equals(enviarLinea("PEDIR:" + buffer));
     }
 
     // Pisos actualmente conectados al maestro (0 si no responde).
@@ -80,27 +120,35 @@ public class ClienteMaestroTCP {
     }
 
     // Entrega un vehículo migrante a otro piso (registro "tipo,id,fase,estancia").
-    public void migrar(int destino, String rec) {
-        enviarLinea("MIGRAR:" + destino + "," + rec);
+    public boolean migrar(int destino, String rec) {
+        String r = enviarLinea("MIGRAR:" + destino + "," + rec);
+        return r != null && !r.trim().toUpperCase(Locale.ROOT).startsWith("ERROR");
     }
 
     // Registros de vehículos que migraron a este piso (vacío si no hay).
-    public java.util.List<String> recibir() {
+    public List<String> recibir() {
         String r = enviarLinea("RECIBIR");
-        if (r == null || "NADA".equals(r)) {
-            return java.util.List.of();
+        if (r == null || r.isBlank() || "NADA".equals(r.trim())) {
+            return List.of();
         }
-        return java.util.List.of(r.split("#", -1));
+        return List.of(r.split("#", -1));
     }
 
-    // Publica la escena del piso y recibe el factor de velocidad vigente.
-    public double sincronizar(String escena) {
+    // Publica la escena del piso y recibe estado de control (velocidad, pausa, detención).
+    public EstadoControl sincronizarControl(String escena) {
         String r = enviarLinea("SINCRONIZAR:" + escena);
-        try {
-            return r != null ? Double.parseDouble(r.trim()) : -1;
-        } catch (NumberFormatException e) {
-            return -1;
-        }
+        return parsearControl(r);
+    }
+
+    // Compatibilidad directa: devuelve el factor de velocidad vigente (-1 si no hubo respuesta).
+    public double sincronizar(String escena) {
+        EstadoControl ctrl = sincronizarControl(escena);
+        return ctrl != null ? ctrl.factor : -1;
+    }
+
+    // Consulta explícita de control al maestro (si el servidor implementa comando CONTROL).
+    public EstadoControl consultarControl() {
+        return parsearControl(enviarLinea("CONTROL"));
     }
 
     public String estadoMaestro() {
@@ -112,27 +160,176 @@ public class ClienteMaestroTCP {
         return idPiso;
     }
 
-    // Un solo comando en tránsito por conexión; null si el socket está muerto.
-    private synchronized String enviarLinea(String comando) {
-        if (socket == null) {
+    public boolean estaConectado() {
+        synchronized (lockSocket) {
+            return socket != null && !socket.isClosed();
+        }
+    }
+
+    public boolean estaPausado() {
+        return pausado;
+    }
+
+    public boolean estaDetenido() {
+        return detenido;
+    }
+
+    public void setPausado(boolean nuevoEstado) {
+        synchronized (lockControl) {
+            if (this.pausado != nuevoEstado) {
+                this.pausado = nuevoEstado;
+                if (!nuevoEstado) {
+                    lockControl.notifyAll();
+                }
+            }
+        }
+    }
+
+    // Bloquea al hilo agente mientras la simulación esté en pausa.
+    public void esperarSiPausado() throws InterruptedException {
+        synchronized (lockControl) {
+            while (pausado && !detenido) {
+                lockControl.wait();
+            }
+            if (detenido) {
+                throw new InterruptedException("Simulación detenida");
+            }
+        }
+    }
+
+    // Cierre limpio definitivo (shutdown hook o señal DETENER del maestro).
+    public void cerrarDefinitivo() {
+        marcarDetenido();
+        synchronized (lockSocket) {
+            cerrarSocketInterno();
+        }
+    }
+
+    private void marcarDetenido() {
+        synchronized (lockControl) {
+            detenido = true;
+            pausado = false;
+            lockControl.notifyAll();
+        }
+    }
+
+    // Interpreta respuestas tipo "1.5", "0", "1.5,PAUSA", "1.5,true", "1.5,1",
+    // "CONTROL:1.5,false" o "DETENER".
+    private EstadoControl parsearControl(String raw) {
+        if (raw == null) {
+            return null;
+        }
+        String s = raw.trim();
+        if (s.isEmpty()) {
+            return null;
+        }
+        String upper = s.toUpperCase(Locale.ROOT);
+        if (esComandoDetener(upper)) {
+            marcarDetenido();
+            return new EstadoControl(ultimoFactor, false, true);
+        }
+        if (upper.startsWith("CONTROL:")) {
+            s = s.substring(8).trim();
+        }
+
+        String[] partes = s.split("[,;|:]");
+        double factor = ultimoFactor;
+        boolean hayFactor = false;
+        Boolean nuevaPausa = null;
+        boolean stop = false;
+
+        for (String parte : partes) {
+            String p = parte.trim();
+            if (p.isEmpty()) {
+                continue;
+            }
+            String pu = p.toUpperCase(Locale.ROOT);
+            if (esComandoDetener(pu)) {
+                stop = true;
+                continue;
+            }
+            if ("PAUSA".equals(pu) || "PAUSADO".equals(pu) || "TRUE".equals(pu)) {
+                nuevaPausa = Boolean.TRUE;
+                continue;
+            }
+            if ("ACTIVO".equals(pu) || "CORRIENDO".equals(pu) || "REANUDAR".equals(pu) || "FALSE".equals(pu)) {
+                nuevaPausa = Boolean.FALSE;
+                continue;
+            }
+            try {
+                double val = Double.parseDouble(p);
+                if (!hayFactor) {
+                    if (val <= 0.0) {
+                        nuevaPausa = Boolean.TRUE;
+                    } else {
+                        factor = val;
+                    }
+                    hayFactor = true;
+                } else if (nuevaPausa == null) {
+                    nuevaPausa = (val != 0.0);
+                }
+            } catch (NumberFormatException ignored) {
+                // Ignora tokens desconocidos
+            }
+        }
+
+        if (!hayFactor && nuevaPausa == null && !stop) {
+            return null;
+        }
+        boolean pausaFinal = nuevaPausa != null && nuevaPausa;
+        if (hayFactor && factor > 0.0) {
+            ultimoFactor = factor;
+        }
+        setPausado(pausaFinal);
+        if (stop) {
+            marcarDetenido();
+        }
+        return new EstadoControl(ultimoFactor, pausaFinal, stop);
+    }
+
+    private static boolean esComandoDetener(String token) {
+        return "DETENER".equals(token) || "STOP".equals(token)
+                || "APAGAR".equals(token) || "FIN".equals(token);
+    }
+
+    // Un solo comando en tránsito por conexión; null si el socket está caído.
+    private String enviarLinea(String comando) {
+        synchronized (lockSocket) {
+            return enviarLineaInterno(comando);
+        }
+    }
+
+    private String enviarLineaInterno(String comando) {
+        if (socket == null || out == null || in == null) {
             return null;
         }
         try {
             out.println(comando);
+            if (out.checkError()) {
+                cerrarSocketInterno();
+                return null;
+            }
             String respuesta = in.readLine();
             if (respuesta == null) {
-                cerrar();
+                cerrarSocketInterno();
             }
             return respuesta;
         } catch (IOException e) {
-            cerrar();
+            cerrarSocketInterno();
             return null;
         }
     }
 
-    private void cerrar() {
-        try { if (socket != null) socket.close(); } catch (IOException ignored) {}
+    // Cierra el socket pero conserva idPiso para no romper cálculos de piso durante reconexión.
+    private void cerrarSocketInterno() {
+        try {
+            if (socket != null) {
+                socket.close();
+            }
+        } catch (IOException ignored) {
+        }
         socket = null;
-        idPiso = -1;
+        out = null;
+        in = null;
     }
 }

@@ -36,20 +36,31 @@ public class FotoPiso {
             if (ag.isMigrado()) {
                 continue; // este hilo ya terminó: el agente vive en otro piso
             }
+            Thread hilo = ag.getHilo();
             Escena.Ag a = new Escena.Ag();
-            a.id = ag.getId(); a.tipo = ag.getTipo();
-            a.hilo = ag.getEstadoThread().name();
+            a.id = ag.getId();
+            a.tipo = ag.getTipo();
+            a.hilo = hilo != null ? ag.getEstadoThread().name() : Thread.State.NEW.name();
             EstadoBPMN est = ag.getEstadoActual();
+            if (est == null) {
+                est = EstadoBPMN.LLEGADA;
+            }
             a.estado = est.name();
             a.estanciaMs = ag.getEstancia();
             a.fase = ag.getFase() == null ? "" : ag.getFase().name();
             a.saliendo = ag.isSaliendo();
-            a.cu = r.cuCubiculosAuto.lugarDe(ag.getHilo());
-            a.cb = r.cbCubiculosBici.lugarDe(ag.getHilo());
-            a.ew = r.ewEsperaElevador.lugarDe(ag.getHilo());
-            a.cn = r.cnConosGuardia.lugarDe(ag.getHilo());
-            a.q = r.qCallePiso.lugarDe(ag.getHilo());
-            a.mz = r.mzZonaManiobra.lugarDe(ag.getHilo());
+
+            if (hilo != null) {
+                a.cu = r.cuCubiculosAuto.lugarDe(hilo);
+                a.cb = r.cbCubiculosBici.lugarDe(hilo);
+                a.ew = r.ewEsperaElevador.lugarDe(hilo);
+                a.cn = r.cnConosGuardia.lugarDe(hilo);
+                a.q = r.qCallePiso.lugarDe(hilo);
+                a.mz = r.mzZonaManiobra.lugarDe(hilo);
+            } else {
+                a.cu = -1; a.cb = -1; a.ew = -1; a.cn = -1; a.q = -1; a.mz = -1;
+            }
+
             boolean peat = ag instanceof AgentePeaton;
             boolean bajando = ag.getFase() == AgentePiso.Fase.BAJANDO;
 
@@ -71,7 +82,7 @@ public class FotoPiso {
                     else if (a.q >= 0) { int[] p = Escena.posQ(a.q); a.x = p[0]; a.y = p[1]; }
                     else { a.x = 80; a.y = 230 + iEntrada++ * 22; a.ubicacion = "Afuera (entrada)"; }
                     a.forma = "V";
-                    if (a.ubicacion.isEmpty()) { a.ubicacion = "Calle Q"; }
+                    if (a.ubicacion == null || a.ubicacion.isEmpty()) { a.ubicacion = "Calle Q"; }
                 }
                 case SUBIENDO_RAMPA -> {
                     a.x = 960; a.y = Escena.CARRIL_CY; a.forma = "V"; a.ubicacion = "Rampa ↑";
@@ -104,12 +115,13 @@ public class FotoPiso {
                     a.forma = "V";
                 }
                 case ESTACIONADO_EN_CUBICULO -> {
-                    a.x = a.vx; a.y = a.vy; a.forma = "V"; a.ubicacion = "Cubículo #" + (a.cu + 1);
+                    a.x = a.vx; a.y = a.vy; a.forma = "V";
+                    a.ubicacion = a.cu >= 0 ? "Cubículo #" + (a.cu + 1) : "Cubículo";
                 }
                 case SALIENDO_CUBICULO -> {
                     if (a.mz >= 0 && a.cu >= 0) {
                         int[] m = Escena.rectMz(e.mCu, a.cu);
-                        a.x = m[0] + m[2] / 2.0; a.y = m[1] + m[3] / 2.0; a.ubicacion = "Manuevering";
+                        a.x = m[0] + m[2] / 2.0; a.y = m[1] + m[3] / 2.0; a.ubicacion = "Maneuvering";
                     } else if (a.cu >= 0) { a.x = a.vx; a.y = a.vy; a.ubicacion = "Cubículo #" + (a.cu + 1); }
                     else { a.x = 290; a.y = Escena.CARRIL_CY; a.ubicacion = "Calle Q"; }
                     a.forma = "V";
@@ -148,7 +160,7 @@ public class FotoPiso {
                     }
                 }
             }
-            a.retiene = retiene(a, r, ag, est);
+            a.retiene = retiene(a, r, ag, hilo, est);
             e.agentes.add(a);
         }
         return e;
@@ -163,7 +175,7 @@ public class FotoPiso {
         return g;
     }
 
-    private static String retiene(Escena.Ag a, RecursosPiso r, AgentePiso ag, EstadoBPMN est) {
+    private static String retiene(Escena.Ag a, RecursosPiso r, AgentePiso ag, Thread hilo, EstadoBPMN est) {
         List<String> h = new ArrayList<>();
         if (a.q >= 0) h.add("Q#" + (a.q + 1));
         if (a.cu >= 0) h.add("Cu#" + (a.cu + 1));
@@ -171,7 +183,7 @@ public class FotoPiso {
         if (a.mz >= 0) h.add("Mz");
         if (a.ew >= 0) h.add("Ew#" + (a.ew + 1));
         if (a.cn >= 0) h.add("Cn#" + (a.cn + 1));
-        if (r.aforoPeatones.lugarDe(ag.getHilo()) >= 0) h.add("Aforo");
+        if (hilo != null && r.aforoPeatones.lugarDe(hilo) >= 0) h.add("Aforo");
         switch (est) {
             case CRUZANDO_PASO_PEATONAL, CRUZANDO_COMO_VEHICULO, CRUZANDO_COMO_PEATON -> h.add("Xwalk1");
             case CRUZANDO_CALLE_PEATON -> h.add(ag instanceof AgentePeaton ? "Xwalk1" : "Xwalk2");

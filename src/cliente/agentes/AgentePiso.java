@@ -20,6 +20,7 @@ public abstract class AgentePiso extends AgenteBase {
     protected volatile boolean aPie;
     protected volatile boolean saliendo;
     protected volatile boolean migrado;
+    protected boolean tieneAforo;
 
     public AgentePiso(String id, String tipo, RecursosPiso recursos,
                       ConfiguracionSimulador config, ClienteMaestroTCP maestro,
@@ -40,15 +41,31 @@ public abstract class AgentePiso extends AgenteBase {
     protected int piso() { return maestro.getIdPiso(); }
     protected int pisos() { return config.pisos; }
 
-    // Espera escalada por el factor de velocidad que publica el maestro.
+    // Espera en tiempo virtual por tramos: respeta pausa y cambios de velocidad en vivo.
     protected void dormir(int ms) throws InterruptedException {
-        Thread.sleep(Math.max(1, Math.round(ms / config.factor)));
+        double restanteVirtual = Math.max(0, ms);
+        while (restanteVirtual > 0) {
+            maestro.esperarSiPausado();
+            double factor = config.factor > 0.0 ? config.factor : 1.0;
+            long pasoReal = Math.min(50L, Math.max(1L, Math.round(restanteVirtual / factor)));
+            long inicio = System.nanoTime();
+            Thread.sleep(pasoReal);
+            double transcurridoRealMs = (System.nanoTime() - inicio) / 1_000_000.0;
+            restanteVirtual -= transcurridoRealMs * factor;
+        }
     }
 
-    // Migra este vehículo a otro piso vía el maestro y termina el hilo local.
-    protected void migrar(int destino, Fase f) {
-        maestro.migrar(destino, tipoCorto() + "," + id + "," + f + "," + estancia);
-        System.out.println("[Piso " + piso() + "] " + id + " -> piso " + destino + " (" + f + ")");
+    // Migra este vehículo a otro piso vía el maestro y marca el hilo local como migrado.
+    protected void migrar(int destino, Fase f) throws InterruptedException {
+        String rec = tipoCorto() + "," + id + "," + f + "," + estancia;
+        for (int intento = 0; intento < 5 && !maestro.estaDetenido(); intento++) {
+            if (maestro.migrar(destino, rec)) {
+                System.out.println("[Piso " + piso() + "] " + id + " -> piso " + destino + " (" + f + ")");
+                migrado = true;
+                return;
+            }
+            Thread.sleep(200);
+        }
         migrado = true;
     }
 
@@ -56,43 +73,83 @@ public abstract class AgentePiso extends AgenteBase {
         return "Ciclista".equals(tipo) ? "bike" : "car";
     }
 
+    protected void entrarAforo() throws InterruptedException {
+        recursos.aforoPeatones.entrar();
+        tieneAforo = true;
+    }
+
+    protected void salirAforo() {
+        if (tieneAforo) {
+            tieneAforo = false;
+            recursos.aforoPeatones.salir();
+        }
+    }
+
     protected void cruzarVehiculo() throws InterruptedException {
         estadoActual = EstadoBPMN.ESPERANDO_CRUCE;
         recursos.cruceX1.entrarAuto();
-        estadoActual = EstadoBPMN.CRUZANDO_PASO_PEATONAL;
-        dormir(config.timerCruce);
-        recursos.cruceX1.salirAuto();
+        try {
+            estadoActual = EstadoBPMN.CRUZANDO_PASO_PEATONAL;
+            dormir(config.timerCruce);
+        } finally {
+            recursos.cruceX1.salirAuto();
+        }
     }
 
     // A pie: cruza (Xp) al elevador, espera en Ew, sube en Ec, permanece y regresa.
-    // Quien llama ya tomó el aforo del piso y lo libera al terminar.
+    // Quien llama ya tomó el aforo del piso (entrarAforo) y lo libera al terminar (salirAforo).
     protected void visitarUniversidad(CrucePeatonalMonitor x) throws InterruptedException {
+        boolean tieneEw = false;
+        boolean tieneEc = false;
         aPie = true;
-        cruzarComoPeaton(x);
-        estadoActual = EstadoBPMN.ESPERANDO_ELEVADOR;
-        recursos.ewEsperaElevador.entrar();
-        dormir(400);
-        maestro.pedir("EC");
-        recursos.ewEsperaElevador.salir();
-        recursos.aforoPeatones.salir();          // sale del piso en la cabina
-        estadoActual = EstadoBPMN.EN_CABINA_ELEVADOR;
-        dormir(config.tElevador);
-        maestro.soltar("EC");
-        estadoActual = EstadoBPMN.PERMANECIENDO_UNIVERSIDAD;
-        dormir(estancia);
-        recursos.aforoPeatones.entrar();         // espera arriba si el piso está lleno
-        maestro.pedir("EC");
-        estadoActual = EstadoBPMN.EN_CABINA_ELEVADOR;
-        dormir(config.tElevador);
-        maestro.soltar("EC");
-        cruzarComoPeaton(x);
-        aPie = false;
+        try {
+            cruzarComoPeaton(x);
+            estadoActual = EstadoBPMN.ESPERANDO_ELEVADOR;
+            recursos.ewEsperaElevador.entrar();
+            tieneEw = true;
+            dormir(400);
+
+            maestro.pedir("EC");
+            tieneEc = true;
+            recursos.ewEsperaElevador.salir();
+            tieneEw = false;
+            salirAforo(); // sale del piso en la cabina
+
+            estadoActual = EstadoBPMN.EN_CABINA_ELEVADOR;
+            dormir(config.tElevador);
+            maestro.soltar("EC");
+            tieneEc = false;
+
+            estadoActual = EstadoBPMN.PERMANECIENDO_UNIVERSIDAD;
+            dormir(estancia);
+
+            entrarAforo(); // espera arriba si el piso está lleno
+            maestro.pedir("EC");
+            tieneEc = true;
+            estadoActual = EstadoBPMN.EN_CABINA_ELEVADOR;
+            dormir(config.tElevador);
+            maestro.soltar("EC");
+            tieneEc = false;
+
+            cruzarComoPeaton(x);
+        } finally {
+            if (tieneEw) {
+                recursos.ewEsperaElevador.salir();
+            }
+            if (tieneEc) {
+                maestro.soltar("EC");
+            }
+            aPie = false;
+        }
     }
 
-    private void cruzarComoPeaton(CrucePeatonalMonitor x) throws InterruptedException {
+    protected void cruzarComoPeaton(CrucePeatonalMonitor x) throws InterruptedException {
         estadoActual = EstadoBPMN.CRUZANDO_CALLE_PEATON;
         x.entrarPeaton();
-        dormir(config.timerCruce);
-        x.salirPeaton();
+        try {
+            dormir(config.timerCruce);
+        } finally {
+            x.salirPeaton();
+        }
     }
 }
