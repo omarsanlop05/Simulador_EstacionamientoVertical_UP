@@ -5,8 +5,9 @@ import cliente.RecursosPiso;
 import modelo.*;
 
 public class AgenteGuardia extends AgentePiso {
-    public AgenteGuardia(String id, RecursosPiso recursos, ConfiguracionSimulador config, ClienteMaestroTCP maestro) {
-        super(id, "Guardia", recursos, config, maestro);
+    public AgenteGuardia(String id, RecursosPiso recursos, ConfiguracionSimulador config,
+                         ClienteMaestroTCP maestro) {
+        super(id, "Guardia", recursos, config, maestro, null, 0);
     }
 
     @Override
@@ -21,9 +22,10 @@ public class AgenteGuardia extends AgentePiso {
                 // Bloquea cubículo Cu
                 estadoActual = EstadoBPMN.COLOCANDO_CONO;
                 recursos.cuCubiculosAuto.entrar();
+                dormir(config.timerCirculacion);
 
                 estadoActual = EstadoBPMN.MANTENIENDO_CONO;
-                Thread.sleep(config.timerConoGuardia);
+                dormir(config.timerConoGuardia);
 
                 // Retira cono: Cu' -> Ap' -> Cn'
                 estadoActual = EstadoBPMN.RETIRANDO_CONO;
@@ -31,7 +33,7 @@ public class AgenteGuardia extends AgentePiso {
                 maestro.soltar("AP");
                 recursos.cnConosGuardia.salir();
 
-                Thread.sleep(500);
+                dormir(500);
             }
             estadoActual = EstadoBPMN.FINALIZADO;
         } catch (InterruptedException e) {

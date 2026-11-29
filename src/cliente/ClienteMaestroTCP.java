@@ -64,6 +64,45 @@ public class ClienteMaestroTCP {
         }
     }
 
+    // Un solo intento de PEDIR (sin reintento): true si el maestro lo otorga.
+    public boolean intentar(String buffer) {
+        return "OK".equals(enviarLinea("PEDIR:" + buffer));
+    }
+
+    // Pisos actualmente conectados al maestro (0 si no responde).
+    public int pisos() {
+        String r = enviarLinea("PISOS");
+        try {
+            return r != null ? Integer.parseInt(r.trim()) : 0;
+        } catch (NumberFormatException e) {
+            return 0;
+        }
+    }
+
+    // Entrega un vehículo migrante a otro piso (registro "tipo,id,fase,estancia").
+    public void migrar(int destino, String rec) {
+        enviarLinea("MIGRAR:" + destino + "," + rec);
+    }
+
+    // Registros de vehículos que migraron a este piso (vacío si no hay).
+    public java.util.List<String> recibir() {
+        String r = enviarLinea("RECIBIR");
+        if (r == null || "NADA".equals(r)) {
+            return java.util.List.of();
+        }
+        return java.util.List.of(r.split("#", -1));
+    }
+
+    // Publica la escena del piso y recibe el factor de velocidad vigente.
+    public double sincronizar(String escena) {
+        String r = enviarLinea("SINCRONIZAR:" + escena);
+        try {
+            return r != null ? Double.parseDouble(r.trim()) : -1;
+        } catch (NumberFormatException e) {
+            return -1;
+        }
+    }
+
     public String estadoMaestro() {
         String r = enviarLinea("ESTADO");
         return r != null ? r : "(maestro no disponible)";

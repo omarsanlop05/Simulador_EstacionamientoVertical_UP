@@ -12,7 +12,9 @@ public class RecursosPiso {
     public final BufferGenerico qCallePiso;         // Buffer m
     public final BufferGenerico ewEsperaElevador;   // Buffer m
     public final BufferGenerico cnConosGuardia;     // Buffer m
-    public final CrucePeatonalMonitor cruceX;       // Monitor X (Xp / Xv)
+    public final BufferGenerico aforoPeatones;      // Aforo a pie = Xp + Ew
+    public final CrucePeatonalMonitor cruceX1;      // Monitor Xwalk1 (vehículos)
+    public final CrucePeatonalMonitor cruceX2;      // Monitor Xwalk2 (peatones al elevador)
 
     public RecursosPiso(ConfiguracionSimulador cfg) {
         mzZonaManiobra = new BufferGenerico("Mz (Zona Maniobra)", 1);
@@ -21,6 +23,8 @@ public class RecursosPiso {
         qCallePiso = new BufferGenerico("Q (Calle Piso)", cfg.mCallePiso);
         ewEsperaElevador = new BufferGenerico("Ew (Espera Elevador)", cfg.mEsperaElevador);
         cnConosGuardia = new BufferGenerico("Cn (Conos Guardia)", cfg.mConos);
-        cruceX = new CrucePeatonalMonitor(cfg.mCrucePeatonal);
+        aforoPeatones = new BufferGenerico("Aforo peatones", cfg.mCrucePeatonal + cfg.mEsperaElevador);
+        cruceX1 = new CrucePeatonalMonitor(cfg.mCrucePeatonal);
+        cruceX2 = new CrucePeatonalMonitor(cfg.mCrucePeatonal);
     }
 }

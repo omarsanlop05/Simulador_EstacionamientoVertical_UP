@@ -19,6 +19,7 @@ public abstract class AgenteBase implements Runnable {
         return (hiloPropio != null) ? hiloPropio.getState() : Thread.State.NEW;
     }
 
+    public Thread getHilo() { return hiloPropio; }
     public String getId() { return id; }
     public String getTipo() { return tipo; }
     public EstadoBPMN getEstadoActual() { return estadoActual; }

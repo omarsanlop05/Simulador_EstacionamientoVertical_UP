@@ -5,67 +5,95 @@ import cliente.RecursosPiso;
 import modelo.*;
 
 public class AgenteAuto extends AgentePiso {
-    public AgenteAuto(String id, RecursosPiso recursos, ConfiguracionSimulador config, ClienteMaestroTCP maestro) {
-        super(id, "Auto", recursos, config, maestro);
+    public AgenteAuto(String id, RecursosPiso recursos, ConfiguracionSimulador config,
+                      ClienteMaestroTCP maestro, Fase fase, int estancia) {
+        super(id, "Auto", recursos, config, maestro, fase, estancia);
     }
 
     @Override
     public void run() {
         try {
-            // 1. Caseta entrada (Cv -> Cv'): recurso del maestro
-            estadoActual = EstadoBPMN.ESPERANDO_CASETA_ENTRADA;
-            maestro.pedir("CV");
-            estadoActual = EstadoBPMN.CRUZANDO_CASETA_ENTRADA;
-            Thread.sleep(config.timerCaseta);
-            maestro.soltar("CV");
+            if (fase == Fase.ENTRADA) {
+                // Caseta entrada (Cv -> Cv'): recurso del maestro, solo en el piso 1
+                estadoActual = EstadoBPMN.ESPERANDO_CASETA_ENTRADA;
+                maestro.pedir("CV");
+                estadoActual = EstadoBPMN.CRUZANDO_CASETA_ENTRADA;
+                dormir(config.timerCaseta);
+                maestro.soltar("CV");
+                fase = Fase.SUBIENDO;
+            }
 
-            // 2. Consultar admisión del piso al maestro (Ap)
-            estadoActual = EstadoBPMN.CONSULTANDO_CUPO_TCP;
-            maestro.pedir("AP");
+            if (fase == Fase.SUBIENDO) {
+                // Consultar admisión del piso al maestro (Ap)
+                estadoActual = EstadoBPMN.CONSULTANDO_CUPO_TCP;
+                boolean cupo = maestro.intentar("AP");
+                if (!cupo && piso() < pisos()) {
+                    // Sin cupo aquí: cruza el piso y sube por la rampa
+                    estadoActual = EstadoBPMN.CIRCULANDO_CALLE;
+                    recursos.qCallePiso.entrar();
+                    dormir(config.timerCirculacion);
+                    cruzarVehiculo();
+                    estadoActual = EstadoBPMN.SUBIENDO_RAMPA;
+                    dormir(config.timerCirculacion);
+                    recursos.qCallePiso.salir();
+                    migrar(piso() + 1, Fase.SUBIENDO);
+                    return;
+                }
+                if (!cupo) {
+                    maestro.pedir("AP"); // último piso: espera sin retener Q
+                }
 
-            // 3. Entrar a calle Q y pasar cruce peatonal Xv (buffers del piso)
-            estadoActual = EstadoBPMN.CIRCULANDO_CALLE;
-            recursos.qCallePiso.entrar();
-            Thread.sleep(config.timerCirculacion);
+                estadoActual = EstadoBPMN.CIRCULANDO_CALLE;
+                recursos.qCallePiso.entrar();
+                dormir(config.timerCirculacion);
+                cruzarVehiculo();
 
-            estadoActual = EstadoBPMN.ESPERANDO_CRUCE;
-            recursos.cruceX.entrarAuto(); // Espera si hay peatones cruzando
-            estadoActual = EstadoBPMN.CRUZANDO_PASO_PEATONAL;
-            Thread.sleep(config.timerCruce);
-            recursos.cruceX.salirAuto();
+                // Reservar cubículo Cu y maniobrar en Mz
+                estadoActual = EstadoBPMN.MANIOBRANDO_CUBICULO;
+                recursos.cuCubiculosAuto.entrar();
+                recursos.mzZonaManiobra.entrar();
+                dormir(config.timerEstacionar);
+                recursos.mzZonaManiobra.salir(); // Mz'
+                recursos.qCallePiso.salir();     // Q'
 
-            // 4. Reservar cubículo Cu y maniobrar en Mz
-            estadoActual = EstadoBPMN.MANIOBRANDO_CUBICULO;
-            recursos.cuCubiculosAuto.entrar();
-            recursos.mzZonaManiobra.entrar();
-            Thread.sleep(config.timerEstacionar);
-            recursos.mzZonaManiobra.salir(); // Mz'
-            recursos.qCallePiso.salir();     // Q'
+                // Estacionado: baja del auto, toma aforo y visita la universidad
+                estadoActual = EstadoBPMN.ESTACIONADO_EN_CUBICULO;
+                recursos.aforoPeatones.entrar(); // espera en el auto si el piso está lleno
+                visitarUniversidad(recursos.cruceX2);
+                recursos.aforoPeatones.salir();
 
-            // 5. Estacionado / Permanecer en universidad
-            estadoActual = EstadoBPMN.ESTACIONADO_EN_CUBICULO;
-            Thread.sleep(config.timerEstanciaUniversidad / 2);
-            estadoActual = EstadoBPMN.PERMANECIENDO_UNIVERSIDAD;
-            Thread.sleep(config.timerEstanciaUniversidad / 2);
+                // Retiro: tomar Q y Mz (orden Q -> Mz), liberar Cu' y Mz', notificar Ap'
+                estadoActual = EstadoBPMN.SALIENDO_CUBICULO;
+                saliendo = true;
+                recursos.qCallePiso.entrar();
+                recursos.mzZonaManiobra.entrar();
+                dormir(config.timerEstacionar);
+                recursos.cuCubiculosAuto.salir(); // Cu'
+                recursos.mzZonaManiobra.salir();  // Mz'
+                maestro.soltar("AP");             // Ap'
+            } else {
+                // BAJANDO: llegó por la rampa desde el piso superior
+                estadoActual = EstadoBPMN.CIRCULANDO_CALLE;
+                recursos.qCallePiso.entrar();
+                dormir(config.timerCirculacion);
+            }
 
-            // 6. Retiro: tomar Mz y Q, liberar Cu' y Mz', notificar Ap' al maestro
-            estadoActual = EstadoBPMN.SALIENDO_CUBICULO;
-            recursos.mzZonaManiobra.entrar();
-            recursos.qCallePiso.entrar();
-            Thread.sleep(config.timerEstacionar);
-            recursos.cuCubiculosAuto.salir(); // Cu'
-            recursos.mzZonaManiobra.salir();  // Mz'
-            maestro.soltar("AP");             // Ap'
-
-            // 7. Circular hacia caseta de salida Cs -> Cs' -> Q'
-            estadoActual = EstadoBPMN.ESPERANDO_CASETA_SALIDA;
-            maestro.pedir("CS");
-            estadoActual = EstadoBPMN.CRUZANDO_CASETA_SALIDA;
-            Thread.sleep(config.timerCaseta);
-            maestro.soltar("CS");
-            recursos.qCallePiso.salir();
-
-            estadoActual = EstadoBPMN.FINALIZADO;
+            cruzarVehiculo();
+            if (piso() == 1) {
+                // Caseta de salida Cs -> Cs' -> Q'
+                estadoActual = EstadoBPMN.ESPERANDO_CASETA_SALIDA;
+                maestro.pedir("CS");
+                estadoActual = EstadoBPMN.CRUZANDO_CASETA_SALIDA;
+                dormir(config.timerCaseta);
+                maestro.soltar("CS");
+                recursos.qCallePiso.salir();
+                estadoActual = EstadoBPMN.FINALIZADO;
+            } else {
+                estadoActual = EstadoBPMN.BAJANDO_RAMPA;
+                dormir(config.timerCirculacion);
+                recursos.qCallePiso.salir();
+                migrar(piso() - 1, Fase.BAJANDO);
+            }
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
         }

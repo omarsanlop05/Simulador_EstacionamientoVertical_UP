@@ -68,13 +68,14 @@ public class ServidorMaestroTCP extends AgenteBase {
             } finally {
                 if (idPiso > 0) {
                     recursosM.liberarTodo(idPiso, sostenidos);
+                    recursosM.desconectarPiso(idPiso);
                 }
                 try { socket.close(); } catch (IOException ignored) {}
             }
         }
 
         private String procesar(String linea) {
-            String[] partes = linea.split(":");
+            String[] partes = linea.split(":", 2);
             return switch (partes[0]) {
                 case "REGISTRAR_PISO" -> {
                     int mCu = partes.length > 1 ? Integer.parseInt(partes[1]) : 4;
@@ -97,6 +98,27 @@ public class ServidorMaestroTCP extends AgenteBase {
                     yield "OK";
                 }
                 case "ESTADO" -> recursosM.resumenLinea();
+                case "PISOS" -> String.valueOf(recursosM.getPisosRegistrados());
+                case "MIGRAR" -> {
+                    String payload = partes.length > 1 ? partes[1] : "";
+                    int coma = payload.indexOf(',');
+                    if (coma > 0) {
+                        recursosM.encolarMigracion(Integer.parseInt(payload.substring(0, coma)),
+                                payload.substring(coma + 1));
+                    }
+                    yield "OK";
+                }
+                case "RECIBIR" -> {
+                    java.util.List<String> recs = idPiso > 0
+                            ? recursosM.recibirMigraciones(idPiso) : java.util.List.of();
+                    yield recs.isEmpty() ? "NADA" : String.join("#", recs);
+                }
+                case "SINCRONIZAR" -> {
+                    if (idPiso > 0 && partes.length > 1) {
+                        recursosM.publicarEscena(idPiso, modelo.Escena.desdeTexto(partes[1]));
+                    }
+                    yield String.valueOf(recursosM.factor());
+                }
                 default -> "ERR:COMANDO_DESCONOCIDO";
             };
         }

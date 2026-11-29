@@ -15,6 +15,8 @@ public enum EstadoBPMN {
     SALIENDO_CUBICULO("Saliendo del cubículo"),
     ESPERANDO_CASETA_SALIDA("Esperando caseta salida (Cs)"),
     CRUZANDO_CASETA_SALIDA("Cruzando caseta salida"),
+    SUBIENDO_RAMPA("Subiendo por la rampa al siguiente piso"),
+    BAJANDO_RAMPA("Bajando por la rampa al piso inferior"),
     ESCUCHANDO_PISOS("Escuchando conexiones de pisos (TCP)"),
     FINALIZADO("Visita finalizada"),
 
