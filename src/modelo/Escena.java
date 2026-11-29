@@ -10,6 +10,14 @@ public class Escena {
     public int qOcup, qCap, aforoOcup, aforoCap;
     public int x1p, x1a, x1w, x2p, x2a, x2w;
     public int ewEsp, mzEsp;
+
+    // Estado del elevador físico (piso 0 = Universidad, 1..N = Estacionamiento)
+    public int pisoElevador = 0;
+    public boolean puertasElevadorAbiertas = false;
+    public int dirElevador = 0; // -1 bajando hacia 0, 0 detenido, +1 subiendo hacia N
+    public int cabinaOcup = 0;
+    public int cabinaCap = 0;
+
     public final List<Ag> agentes = new ArrayList<>();
 
     // Un agente de la escena (incluye ocultos y finalizados; la tabla los necesita).
@@ -61,7 +69,9 @@ public class Escena {
                 .append(x1p).append(';').append(x1a).append(';').append(x1w).append(';')
                 .append(x2p).append(';').append(x2a).append(';').append(x2w).append(';')
                 .append(ewEsp).append(';').append(mzEsp).append(';')
-                .append(aforoOcup).append(';').append(aforoCap);
+                .append(aforoOcup).append(';').append(aforoCap).append(';')
+                .append(pisoElevador).append(';').append(puertasElevadorAbiertas ? 1 : 0).append(';')
+                .append(dirElevador).append(';').append(cabinaOcup).append(';').append(cabinaCap);
         for (Ag a : agentes) {
             sb.append("|A;").append(limpio(a.id)).append(';').append(limpio(a.tipo)).append(';')
                     .append(limpio(a.hilo)).append(';').append(limpio(a.estado)).append(';')
@@ -94,6 +104,13 @@ public class Escena {
                 e.x2p = ent(f[12]); e.x2a = ent(f[13]); e.x2w = ent(f[14]);
                 e.ewEsp = ent(f[15]); e.mzEsp = ent(f[16]);
                 e.aforoOcup = ent(f[17]); e.aforoCap = ent(f[18]);
+                if (f.length >= 24) {
+                    e.pisoElevador = ent(f[19]);
+                    e.puertasElevadorAbiertas = "1".equals(f[20]);
+                    e.dirElevador = ent(f[21]);
+                    e.cabinaOcup = ent(f[22]);
+                    e.cabinaCap = ent(f[23]);
+                }
             } else if (f[0].equals("A") && f.length >= 21) {
                 Ag a = new Ag();
                 a.id = f[1]; a.tipo = f[2]; a.hilo = f[3]; a.estado = f[4];

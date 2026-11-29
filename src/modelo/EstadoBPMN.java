@@ -20,10 +20,13 @@ public enum EstadoBPMN {
     ESCUCHANDO_PISOS("Escuchando conexiones de pisos (TCP)"),
     FINALIZADO("Visita finalizada"),
 
-    // Estados Peatón
+    // Estados Peatón y Elevador
     ESPERANDO_CASETA_PEATONAL("Esperando caseta peatonal (Cp)"),
+    CRUZANDO_CASETA_PEATONAL("Cruzando caseta peatonal (Cp)"),
+    ESPERANDO_CRUCE_PEATON("Esperando cruce peatonal (Xp)"),
     CRUZANDO_CALLE_PEATON("Cruzando calle (Xp)"),
     ESPERANDO_ELEVADOR("En zona espera elevador (Ew)"),
+    ESPERANDO_PUERTAS_ELEVADOR("Esperando elevador / puertas (Ec)"),
     EN_CABINA_ELEVADOR("Viajando en cabina (Ec)"),
 
     // Estados Guardia
