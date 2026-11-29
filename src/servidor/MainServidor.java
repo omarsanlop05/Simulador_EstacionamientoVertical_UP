@@ -7,27 +7,51 @@ import javax.swing.*;
 import java.awt.*;
 
 // Punto de entrada del sistema maestro (host).
-// Uso: java servidor.MainServidor <archivo.conf>
+// Uso CLI: java servidor.MainServidor <archivo.conf>
+// Uso GUI: java servidor.MainServidor (abre selector/editor de .conf)
 public class MainServidor {
     public static void main(String[] args) {
+        boolean headless = GraphicsEnvironment.isHeadless();
+        if (!headless) {
+            try {
+                UIManager.setLookAndFeel(UIManager.getSystemLookAndFeelClassName());
+            } catch (Exception ignored) {
+            }
+        }
+
         ConfiguracionSimulador cfg;
+        String rutaConf = null;
+
         try {
-            if (args.length < 1) {
+            if (args.length >= 1) {
+                rutaConf = args[0];
+                cfg = ConfiguracionSimulador.cargar(rutaConf);
+            } else if (!headless) {
+                VentanaConfiguracion.SeleccionInicial sel =
+                        VentanaConfiguracion.seleccionarArchivoInicial(null);
+                if (sel == null) {
+                    System.exit(0);
+                    return;
+                }
+                rutaConf = sel.rutaConf();
+                cfg = sel.cfg();
+            } else {
                 throw new IllegalArgumentException("uso: java servidor.MainServidor <archivo.conf>");
             }
-            cfg = ConfiguracionSimulador.cargar(args[0]);
         } catch (IllegalArgumentException e) {
             System.err.println("Error de configuración: " + e.getMessage());
             System.exit(1);
             return;
         }
 
-        RecursosMaestro recursosM = new RecursosMaestro(cfg);
+        RecursosMaestro recursosM = new RecursosMaestro(cfg, rutaConf);
         ServidorMaestroTCP servidor = new ServidorMaestroTCP("Maestro-TCP", cfg.puertoMaestro, recursosM);
         new Thread(servidor, "ServidorMaestro").start();
+        Runtime.getRuntime().addShutdownHook(new Thread(servidor::detener, "Shutdown-Maestro"));
 
-        if (!GraphicsEnvironment.isHeadless()) {
-            SwingUtilities.invokeLater(() -> new DashboardMaestro(recursosM, cfg.puertoMaestro).setVisible(true));
+        if (!headless) {
+            SwingUtilities.invokeLater(() ->
+                    new DashboardMaestro(recursosM, servidor, cfg.puertoMaestro).setVisible(true));
         } else {
             System.out.println("Maestro escuchando en puerto " + cfg.puertoMaestro);
             // Resumen por consola cada 2 s (modo pruebas sin interfaz)

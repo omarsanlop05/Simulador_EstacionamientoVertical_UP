@@ -1,15 +1,16 @@
 package servidor;
 
+import modelo.Escena;
+
+import javax.swing.*;
+import javax.swing.text.JTextComponent;
 import java.awt.*;
 import java.awt.event.KeyEvent;
 import java.awt.event.MouseEvent;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
-
-import javax.swing.*;
-
-import modelo.Escena;
 
 // Lienzo del edificio en el maestro: dibuja la escena del piso seleccionado
 // (recibida por SINCRONIZAR) y suaviza las figuras hacia sus posiciones destino.
@@ -20,6 +21,7 @@ public class VisorEdificio extends JPanel {
 
     private static class Fig { double x, y, vx = -1, vy = -1; boolean ini; }
     private static VisorEdificio activo;
+    private static boolean teclasInstaladas;
 
     public VisorEdificio(RecursosMaestro recursosM) {
         this.recursosM = recursosM;
@@ -27,8 +29,9 @@ public class VisorEdificio extends JPanel {
         setToolTipText("");
         activo = this;
         new Timer(30, e -> {
+            limpiarFigurasObsoletas();
             Escena esc = escenaVista();
-            if (esc != null) {
+            if (esc != null && !recursosM.isPausado()) {
                 for (Escena.Ag a : esc.agentes) {
                     Fig f = figs.computeIfAbsent(esc.piso + ":" + a.id, k -> new Fig());
                     if (!f.ini) { f.x = a.x; f.y = a.y; f.vx = a.vx; f.vy = a.vy; f.ini = true; }
@@ -42,7 +45,31 @@ public class VisorEdificio extends JPanel {
         }).start();
     }
 
+    private void limpiarFigurasObsoletas() {
+        Set<Integer> activos = recursosM.getPisosActivos();
+        if (figs.isEmpty()) {
+            return;
+        }
+        figs.keySet().removeIf(k -> {
+            int sep = k.indexOf(':');
+            if (sep <= 0) return true;
+            try {
+                int p = Integer.parseInt(k.substring(0, sep));
+                return !activos.contains(p);
+            } catch (NumberFormatException ex) {
+                return true;
+            }
+        });
+    }
+
     public int getPisoVisto() { return pisoVisto; }
+
+    public void seleccionarPiso(int piso) {
+        if (recursosM.getPisosActivos().contains(piso)) {
+            pisoVisto = piso;
+            repaint();
+        }
+    }
 
     private Escena escenaVista() {
         Escena e = recursosM.getEscenas().get(pisoVisto);
@@ -55,10 +82,22 @@ public class VisorEdificio extends JPanel {
         return e;
     }
 
-    // ---- Teclas: Tab turbo, +/- velocidad, flechas cambian de piso ----
-    public static void instalarTeclas() {
-        KeyboardFocusManager.getCurrentKeyboardFocusManager().addKeyEventDispatcher(e ->
-                e.getID() == KeyEvent.KEY_PRESSED && manejarTecla(e.getKeyCode()));
+    // ---- Teclas: Tab turbo, Espacio pausa, +/- velocidad, flechas cambian de piso ----
+    public static synchronized void instalarTeclas() {
+        if (teclasInstaladas) {
+            return;
+        }
+        teclasInstaladas = true;
+        KeyboardFocusManager.getCurrentKeyboardFocusManager().addKeyEventDispatcher(e -> {
+            if (e.getID() != KeyEvent.KEY_PRESSED) {
+                return false;
+            }
+            Component foco = KeyboardFocusManager.getCurrentKeyboardFocusManager().getFocusOwner();
+            if (foco instanceof JTextComponent || SwingUtilities.getWindowAncestor(foco) instanceof JDialog) {
+                return false;
+            }
+            return manejarTecla(e.getKeyCode());
+        });
     }
 
     // Maneja una tecla sobre el visor activo; devuelve true si fue consumida.
@@ -70,6 +109,11 @@ public class VisorEdificio extends JPanel {
         switch (keyCode) {
             case KeyEvent.VK_TAB -> {
                 v.recursosM.turbo = !v.recursosM.turbo;
+                v.recursosM.registrarEvento("Modo Turbo x4: " + (v.recursosM.turbo ? "ON" : "OFF"));
+                return true;
+            }
+            case KeyEvent.VK_SPACE -> {
+                v.recursosM.alternarPausa();
                 return true;
             }
             case KeyEvent.VK_PLUS, KeyEvent.VK_ADD, KeyEvent.VK_EQUALS -> {
@@ -123,6 +167,11 @@ public class VisorEdificio extends JPanel {
         Escena e = escenaVista();
         pintarBase(g, e);
         if (e == null) {
+            g.setColor(new Color(90, 90, 90));
+            g.setFont(new Font("SansSerif", Font.BOLD, 16));
+            g.drawString("Esperando conexión de pisos en el puerto "
+                    + recursosM.getConfiguracion().puertoMaestro + "...", 320, 290);
+            g.setFont(new Font("SansSerif", Font.PLAIN, 12));
             pintarStatus(g, 0);
             return;
         }
@@ -255,7 +304,54 @@ public class VisorEdificio extends JPanel {
                 default -> { }
             }
         }
+
+        pintarLeyenda(g);
+
+        if (recursosM.isPausado()) {
+            g.setColor(new Color(230, 126, 34, 220));
+            g.fillRoundRect(Escena.W - 140, 16, 120, 26, 8, 8);
+            g.setColor(Color.WHITE);
+            g.setFont(new Font("SansSerif", Font.BOLD, 12));
+            g.drawString("VISTA EN PAUSA", Escena.W - 130, 33);
+            g.setFont(new Font("SansSerif", Font.PLAIN, 12));
+        }
+
         pintarStatus(g, e.pisos);
+    }
+
+    private void pintarLeyenda(Graphics2D g) {
+        int y = Escena.H - 42;
+        int x = 132;
+        g.setFont(new Font("SansSerif", Font.PLAIN, 11));
+
+        g.setColor(new Color(52, 152, 219));
+        g.fillRect(x, y - 9, 14, 9);
+        g.setColor(Color.DARK_GRAY);
+        g.drawRect(x, y - 9, 14, 9);
+        g.drawString("Auto", x + 18, y);
+
+        x += 62;
+        g.setColor(new Color(39, 174, 96));
+        g.fillOval(x, y - 10, 11, 11);
+        g.setColor(Color.DARK_GRAY);
+        g.drawOval(x, y - 10, 11, 11);
+        g.drawString("Ciclista", x + 15, y);
+
+        x += 72;
+        g.setColor(new Color(230, 126, 34));
+        g.fillOval(x, y - 10, 10, 10);
+        g.setColor(Color.DARK_GRAY);
+        g.drawOval(x, y - 10, 10, 10);
+        g.drawString("Peatón", x + 14, y);
+
+        x += 70;
+        g.setColor(new Color(142, 68, 173));
+        g.fillRect(x, y - 10, 10, 10);
+        g.setColor(Color.DARK_GRAY);
+        g.drawRect(x, y - 10, 10, 10);
+        g.drawString("Guardia", x + 14, y);
+
+        g.setFont(new Font("SansSerif", Font.PLAIN, 12));
     }
 
     private void pintarVehiculo(Graphics2D g, String tipo, double x, double y) {
@@ -328,9 +424,11 @@ public class VisorEdificio extends JPanel {
 
     private void pintarStatus(Graphics2D g, int total) {
         g.setColor(Color.BLACK);
-        g.drawString(String.format("Piso %d de %d · pisos conectados: %s · ←/→ piso · +/- velocidad x%.1f · Tab x4: %s",
+        g.drawString(String.format(
+                "Piso %d de %d · pisos: %s · ←/→ piso · +/- vel x%.1f · Tab x4: %s · Espacio pausa: %s",
                 pisoVisto, total, recursosM.getPisosActivos(),
-                recursosM.velocidad, recursosM.turbo ? "ON" : "OFF"), 12, Escena.H - 8);
+                recursosM.velocidad, recursosM.turbo ? "ON" : "OFF",
+                recursosM.isPausado() ? "ON" : "OFF"), 12, Escena.H - 8);
     }
 
     // ---- Tooltips ----

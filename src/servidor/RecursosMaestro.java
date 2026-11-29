@@ -2,64 +2,133 @@ package servidor;
 
 import modelo.BufferGenerico;
 import modelo.ConfiguracionSimulador;
+import modelo.Escena;
 
+import java.time.LocalTime;
+import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
+import java.util.Deque;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ConcurrentLinkedDeque;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.ConcurrentSkipListMap;
 import java.util.concurrent.ConcurrentSkipListSet;
 import java.util.concurrent.atomic.AtomicInteger;
 
 // Recursos globales del estacionamiento, administrados por el sistema maestro:
-// casetas de acceso, la cabina del elevador y el cupo de admisión (Ap) por piso.
+// casetas de acceso, cabina del elevador, cupo de admisión (Ap) por piso y control global.
 public class RecursosMaestro {
+    private static final int MAX_BITACORA = 200;
+    private static final DateTimeFormatter HORA_FMT = DateTimeFormatter.ofPattern("HH:mm:ss");
+
     public final BufferGenerico cvCasetaEntrada;
     public final BufferGenerico csCasetaSalida;
     public final BufferGenerico cpCasetaPeatonal;
     public final BufferGenerico ecCabinaElevador;
 
+    private final ConfiguracionSimulador cfg;
+    private volatile String rutaConf;
+
     private final Map<Integer, BufferGenerico> cupoPorPiso = new ConcurrentHashMap<>();
     private final AtomicInteger contadorPisos = new AtomicInteger();
     private final ConcurrentSkipListSet<Integer> pisosActivos = new ConcurrentSkipListSet<>();
-    private final Map<Integer, modelo.Escena> escenas = new ConcurrentSkipListMap<>();
+    private final Map<Integer, Escena> escenas = new ConcurrentSkipListMap<>();
     private final Map<Integer, ConcurrentLinkedQueue<String>> migraciones = new ConcurrentHashMap<>();
+    private final Deque<String> bitacora = new ConcurrentLinkedDeque<>();
+    private final AtomicInteger versionBitacora = new AtomicInteger();
 
-    // Velocidad efectiva de la simulación, publicada a los pisos en SINCRONIZAR.
+    // Velocidad efectiva y control global de la simulación.
     public volatile double velocidad;
     public volatile boolean turbo;
+    public volatile boolean pausado;
 
     public RecursosMaestro(ConfiguracionSimulador cfg) {
+        this(cfg, null);
+    }
+
+    public RecursosMaestro(ConfiguracionSimulador cfg, String rutaConf) {
+        this.cfg = cfg;
+        this.rutaConf = rutaConf;
         cvCasetaEntrada = new BufferGenerico("Cv (Caseta Entrada)", 1);
         csCasetaSalida = new BufferGenerico("Cs (Caseta Salida)", 1);
         cpCasetaPeatonal = new BufferGenerico("Cp (Caseta Peatonal)", 1);
         ecCabinaElevador = new BufferGenerico("Ec (Cabina Elevador)", cfg.mCabinaElevador);
         velocidad = cfg.velocidad;
+        registrarEvento("Maestro inicializado (Ec=" + cfg.mCabinaElevador + ", vel=x" + velocidad + ")");
+    }
+
+    public ConfiguracionSimulador getConfiguracion() {
+        return cfg;
+    }
+
+    public String getRutaConf() {
+        return rutaConf;
+    }
+
+    public void setRutaConf(String rutaConf) {
+        this.rutaConf = rutaConf;
     }
 
     public double factor() {
         return velocidad * (turbo ? 4 : 1);
     }
 
+    public boolean isPausado() {
+        return pausado;
+    }
+
+    public void setPausado(boolean pausado) {
+        if (this.pausado != pausado) {
+            this.pausado = pausado;
+            registrarEvento(pausado ? "Simulación en pausa (control maestro)" : "Simulación reanudada");
+        }
+    }
+
+    public void alternarPausa() {
+        setPausado(!pausado);
+    }
+
+    public void registrarEvento(String mensaje) {
+        String entrada = "[" + LocalTime.now().format(HORA_FMT) + "] " + mensaje;
+        bitacora.addFirst(entrada);
+        while (bitacora.size() > MAX_BITACORA) {
+            bitacora.pollLast();
+        }
+        versionBitacora.incrementAndGet();
+    }
+
+    public int getVersionBitacora() {
+        return versionBitacora.get();
+    }
+
+    public List<String> getBitacora() {
+        return new ArrayList<>(bitacora);
+    }
+
     public int registrarPiso(int mCubiculosAuto) {
         int id = contadorPisos.incrementAndGet();
         cupoPorPiso.put(id, new BufferGenerico("Ap (Cupo Autos Piso-" + id + ")", mCubiculosAuto));
         pisosActivos.add(id);
+        registrarEvento("Piso " + id + " conectado (cupo Ap=" + mCubiculosAuto + ")");
         return id;
     }
 
-    // Baja completa de un piso al desconectar: activos, escena y rampa.
+    // Baja completa de un piso al desconectar: activos, escena, rampa y cupo.
     public void desconectarPiso(int piso) {
         pisosActivos.remove(piso);
         escenas.remove(piso);
         migraciones.remove(piso);
+        cupoPorPiso.remove(piso);
+        registrarEvento("Piso " + piso + " desconectado");
     }
 
     // Vehículo que migra a otro piso: queda encolado hasta que ese piso lo pida.
     public void encolarMigracion(int destino, String rec) {
         migraciones.computeIfAbsent(destino, k -> new ConcurrentLinkedQueue<>()).add(rec);
+        registrarEvento("Migración encolada hacia Piso " + destino);
     }
 
     // Vacía la cola de migraciones pendientes de un piso.
@@ -74,11 +143,11 @@ public class RecursosMaestro {
         return lista;
     }
 
-    public void publicarEscena(int piso, modelo.Escena e) {
+    public void publicarEscena(int piso, Escena e) {
         escenas.put(piso, e);
     }
 
-    public Map<Integer, modelo.Escena> getEscenas() {
+    public Map<Integer, Escena> getEscenas() {
         return escenas;
     }
 

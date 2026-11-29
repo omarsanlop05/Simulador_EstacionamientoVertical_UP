@@ -1,8 +1,20 @@
 package servidor;
 
-import modelo.*;
-import java.io.*;
-import java.net.*;
+import modelo.AgenteBase;
+import modelo.Escena;
+import modelo.EstadoBPMN;
+
+import java.io.BufferedReader;
+import java.io.IOException;
+import java.io.InputStreamReader;
+import java.io.OutputStreamWriter;
+import java.io.PrintWriter;
+import java.net.ServerSocket;
+import java.net.Socket;
+import java.net.SocketException;
+import java.nio.charset.StandardCharsets;
+import java.util.List;
+import java.util.Locale;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 
@@ -12,6 +24,7 @@ import java.util.concurrent.ConcurrentHashMap;
 public class ServidorMaestroTCP extends AgenteBase {
     private final int puerto;
     private final RecursosMaestro recursosM;
+    private final Set<Socket> sesionesActivas = ConcurrentHashMap.newKeySet();
     private volatile boolean activo = true;
     private ServerSocket serverSocket;
 
@@ -21,28 +34,53 @@ public class ServidorMaestroTCP extends AgenteBase {
         this.recursosM = recursosM;
     }
 
+    public int getPuerto() {
+        return puerto;
+    }
+
+    public boolean isActivo() {
+        return activo;
+    }
+
     @Override
     public void run() {
         try {
             serverSocket = new ServerSocket(puerto);
             estadoActual = EstadoBPMN.ESCUCHANDO_PISOS;
+            recursosM.registrarEvento("Servidor TCP escuchando en puerto " + puerto);
             while (activo && !Thread.currentThread().isInterrupted()) {
                 try {
-                    new Thread(new ManejadorPiso(serverSocket.accept())).start();
+                    Socket cliente = serverSocket.accept();
+                    sesionesActivas.add(cliente);
+                    new Thread(new ManejadorPiso(cliente), "Sesion-Piso-Pendiente").start();
                 } catch (SocketException se) {
                     break;
                 }
             }
         } catch (IOException e) {
+            recursosM.registrarEvento("Error en ServidorMaestroTCP: " + e.getMessage());
             System.err.println("Error en ServidorMaestroTCP: " + e.getMessage());
         } finally {
             estadoActual = EstadoBPMN.FINALIZADO;
+            recursosM.registrarEvento("Servidor TCP detenido");
         }
     }
 
     public void detener() {
         activo = false;
-        try { if (serverSocket != null) serverSocket.close(); } catch (IOException ignored) {}
+        try {
+            if (serverSocket != null) {
+                serverSocket.close();
+            }
+        } catch (IOException ignored) {
+        }
+        for (Socket s : sesionesActivas) {
+            try {
+                s.close();
+            } catch (IOException ignored) {
+            }
+        }
+        sesionesActivas.clear();
     }
 
     // Sesión TCP de un piso: registra, otorga y libera recursos del maestro.
@@ -58,19 +96,25 @@ public class ServidorMaestroTCP extends AgenteBase {
 
         @Override
         public void run() {
-            try (BufferedReader in = new BufferedReader(new InputStreamReader(socket.getInputStream()));
-                 PrintWriter out = new PrintWriter(socket.getOutputStream(), true)) {
+            try (BufferedReader in = new BufferedReader(
+                    new InputStreamReader(socket.getInputStream(), StandardCharsets.UTF_8));
+                 PrintWriter out = new PrintWriter(
+                    new OutputStreamWriter(socket.getOutputStream(), StandardCharsets.UTF_8), true)) {
                 String linea;
-                while ((linea = in.readLine()) != null) {
+                while (activo && (linea = in.readLine()) != null) {
                     out.println(procesar(linea));
                 }
             } catch (IOException ignored) {
             } finally {
+                sesionesActivas.remove(socket);
                 if (idPiso > 0) {
                     recursosM.liberarTodo(idPiso, sostenidos);
                     recursosM.desconectarPiso(idPiso);
                 }
-                try { socket.close(); } catch (IOException ignored) {}
+                try {
+                    socket.close();
+                } catch (IOException ignored) {
+                }
             }
         }
 
@@ -78,17 +122,26 @@ public class ServidorMaestroTCP extends AgenteBase {
             String[] partes = linea.split(":", 2);
             return switch (partes[0]) {
                 case "REGISTRAR_PISO" -> {
-                    int mCu = partes.length > 1 ? Integer.parseInt(partes[1]) : 4;
+                    int mCu = 4;
+                    if (partes.length > 1) {
+                        try {
+                            mCu = Math.max(1, Integer.parseInt(partes[1].trim()));
+                        } catch (NumberFormatException ignored) {
+                        }
+                    }
                     idPiso = recursosM.registrarPiso(mCu);
                     Thread.currentThread().setName("Sesion-Piso-" + idPiso);
                     yield "PISO:" + idPiso;
                 }
                 case "PEDIR" -> {
-                    if (idPiso < 1 || partes.length < 2) yield "ERR:NO_REGISTRADO";
-                    else if (recursosM.intentarEntrar(idPiso, partes[1])) {
+                    if (idPiso < 1 || partes.length < 2) {
+                        yield "ERR:NO_REGISTRADO";
+                    } else if (recursosM.intentarEntrar(idPiso, partes[1])) {
                         sostenidos.add(partes[1]);
                         yield "OK";
-                    } else yield "OCUPADO";
+                    } else {
+                        yield "OCUPADO";
+                    }
                 }
                 case "SOLTAR" -> {
                     if (partes.length > 1) {
@@ -99,23 +152,31 @@ public class ServidorMaestroTCP extends AgenteBase {
                 }
                 case "ESTADO" -> recursosM.resumenLinea();
                 case "PISOS" -> String.valueOf(recursosM.getPisosRegistrados());
+                case "CONTROL" -> String.format(Locale.US, "%s:%.2f",
+                        recursosM.isPausado() ? "PAUSA" : "ACTIVO", recursosM.factor());
                 case "MIGRAR" -> {
                     String payload = partes.length > 1 ? partes[1] : "";
                     int coma = payload.indexOf(',');
                     if (coma > 0) {
-                        recursosM.encolarMigracion(Integer.parseInt(payload.substring(0, coma)),
-                                payload.substring(coma + 1));
+                        try {
+                            int destino = Integer.parseInt(payload.substring(0, coma).trim());
+                            recursosM.encolarMigracion(destino, payload.substring(coma + 1));
+                            yield "OK";
+                        } catch (NumberFormatException e) {
+                            yield "ERR:FORMATO";
+                        }
                     }
-                    yield "OK";
+                    yield "ERR:FORMATO";
                 }
                 case "RECIBIR" -> {
-                    java.util.List<String> recs = idPiso > 0
-                            ? recursosM.recibirMigraciones(idPiso) : java.util.List.of();
+                    List<String> recs = idPiso > 0
+                            ? recursosM.recibirMigraciones(idPiso)
+                            : List.of();
                     yield recs.isEmpty() ? "NADA" : String.join("#", recs);
                 }
                 case "SINCRONIZAR" -> {
                     if (idPiso > 0 && partes.length > 1) {
-                        recursosM.publicarEscena(idPiso, modelo.Escena.desdeTexto(partes[1]));
+                        recursosM.publicarEscena(idPiso, Escena.desdeTexto(partes[1]));
                     }
                     yield String.valueOf(recursosM.factor());
                 }
