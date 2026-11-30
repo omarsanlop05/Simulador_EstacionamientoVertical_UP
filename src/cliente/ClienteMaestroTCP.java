@@ -146,6 +146,20 @@ public class ClienteMaestroTCP {
         return ctrl != null ? ctrl.factor : -1;
     }
 
+    public boolean intentarSubirElevador(int origen, int destino, boolean yaLlamo) {
+        return "OK".equals(enviarLinea("ELEV_SUBIR:" + origen + "," + destino + "," + (yaLlamo ? 1 : 0)));
+    }
+
+    public boolean intentarBajarElevador(int destino) {
+        return "OK".equals(enviarLinea("ELEV_BAJAR:" + destino));
+    }
+
+    public void cancelarElevador(int origen, int destino, boolean enCabina) {
+        if (estaConectado()) {
+            enviarLinea("ELEV_CANCELAR:" + origen + "," + destino + "," + (enCabina ? 1 : 0));
+        }
+    }
+
     // Consulta explícita de control al maestro (si el servidor implementa comando CONTROL).
     public EstadoControl consultarControl() {
         return parsearControl(enviarLinea("CONTROL"));

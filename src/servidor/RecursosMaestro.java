@@ -28,6 +28,7 @@ public class RecursosMaestro {
     public final BufferGenerico csCasetaSalida;
     public final BufferGenerico cpCasetaPeatonal;
     public final BufferGenerico ecCabinaElevador;
+    public final ControladorElevador elevador;
 
     private final ConfiguracionSimulador cfg;
     private volatile String rutaConf;
@@ -58,6 +59,10 @@ public class RecursosMaestro {
         csCasetaSalida = new BufferGenerico("Cs (Caseta Salida)", 1);
         cpCasetaPeatonal = new BufferGenerico("Cp (Caseta Peatonal)", 1);
         ecCabinaElevador = new BufferGenerico("Ec (Cabina Elevador)", cfg.mCabinaElevador);
+        this.elevador = new ControladorElevador(this, cfg);
+        Thread hiloElev = new Thread(this.elevador, "Controlador-Elevador");
+        hiloElev.setDaemon(true);
+        hiloElev.start();
         velocidad = cfg.velocidad;
         registrarEvento("Maestro inicializado (Ec=" + cfg.mCabinaElevador + ", vel=x" + velocidad + ")");
     }
@@ -158,10 +163,13 @@ public class RecursosMaestro {
     }
 
     public void publicarEscena(int piso, Escena e) {
-        e.cabinaOcup = ecCabinaElevador.getOcupados();
-        e.cabinaCap = ecCabinaElevador.getCapacidadM();
-        escenas.put(piso, e);
-    }
+    e.pisoElevador = elevador.getPisoActual();
+    e.puertasElevadorAbiertas = elevador.isPuertasAbiertas();
+    e.dirElevador = elevador.getDireccion();
+    e.cabinaOcup = elevador.getOcupados();
+    e.cabinaCap = elevador.getCapacidad();
+    escenas.put(piso, e);
+}
 
     public Map<Integer, Escena> getEscenas() {
         return escenas;

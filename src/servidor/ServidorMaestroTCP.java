@@ -180,6 +180,25 @@ public class ServidorMaestroTCP extends AgenteBase {
                     }
                     yield String.valueOf(recursosM.factor());
                 }
+                case "ELEV_SUBIR" -> {
+                    // Formato: ELEV_SUBIR:origen,destino,yaLlamo(1/0)
+                    String[] p = partes[1].split(",");
+                    int orig = Integer.parseInt(p[0]);
+                    int dest = Integer.parseInt(p[1]);
+                    boolean yaLlamo = "1".equals(p[2]);
+                    yield recursosM.elevador.intentarAbordar(orig, dest, yaLlamo) ? "OK" : "ESPERAR";
+                }
+                case "ELEV_BAJAR" -> {
+                    // Formato: ELEV_BAJAR:destino
+                    int dest = Integer.parseInt(partes[1].trim());
+                    yield recursosM.elevador.intentarDescender(dest) ? "OK" : "VIAJANDO";
+                }
+                case "ELEV_CANCELAR" -> {
+                    // Formato: ELEV_CANCELAR:origen,destino,enCabina(1/0)
+                    String[] p = partes[1].split(",");
+                    recursosM.elevador.cancelar(Integer.parseInt(p[0]), Integer.parseInt(p[1]), "1".equals(p[2]));
+                    yield "OK";
+                }
                 default -> "ERR:COMANDO_DESCONOCIDO";
             };
         }

@@ -228,7 +228,7 @@ public class VisorEdificio extends JPanel {
         pintarCruce(g, Escena.X1_X, e.x1p + e.x1a, "Xwalk1");
         pintarCruce(g, Escena.X2_X, e.x2p + e.x2a, "Xwalk2");
 
-        // Elevador + cabina (conteo y pasajeros GLOBALES del maestro).
+        // Elevador + cabina (estado y conteo GLOBAL del maestro).
         List<String> pasajerosGlobales = new ArrayList<>();
         for (Escena escPiso : recursosM.getEscenas().values()) {
             for (Escena.Ag ag : escPiso.agentes) {
@@ -237,23 +237,56 @@ public class VisorEdificio extends JPanel {
                 }
             }
         }
-        g.setColor(new Color(236, 240, 241));
-        g.fillRect(880, 320, 100, 110);
-        g.setColor(Color.DARK_GRAY);
-        g.drawRect(880, 320, 100, 110);
-        g.drawString("Elevador " + recursosM.ecCabinaElevador.getOcupados()
-                + "/" + recursosM.ecCabinaElevador.getCapacidadM(), 882, 314);
-        g.setColor(!pasajerosGlobales.isEmpty() ? new Color(231, 76, 60, 160) : new Color(189, 195, 199));
-        g.fillRect(895, 345, 70, 70);
-        g.setColor(Color.DARK_GRAY);
-        g.drawRect(895, 345, 70, 70);
 
-        for (int k = 0; k < pasajerosGlobales.size(); k++) {
-            int[] p = Escena.posCabina(k);
-            g.setColor(new Color(230, 126, 34));
-            g.fillOval(p[0] - 6, p[1] - 6, 12, 12);
+        boolean elevadorAqui = (e.pisoElevador == e.piso);
+
+        // 1. Hueco / marco exterior del elevador
+        g.setColor(elevadorAqui ? new Color(213, 245, 227) : new Color(236, 240, 241));
+        g.fillRect(880, 320, 100, 110);
+        if (elevadorAqui) {
+            g.setColor(new Color(39, 174, 96));
+            g.setStroke(new BasicStroke(2.5f));
+            g.drawRect(880, 320, 100, 110);
+            g.setStroke(new BasicStroke(1f));
+        } else {
             g.setColor(Color.DARK_GRAY);
-            g.drawOval(p[0] - 6, p[1] - 6, 12, 12);
+            g.drawRect(880, 320, 100, 110);
+        }
+
+        // 2. Etiqueta superior con piso actual, estado de puertas y ocupación
+        String txtPisoElev = (e.pisoElevador == 0) ? "Univ(0)" : "P" + e.pisoElevador;
+        String txtPuertas = e.puertasElevadorAbiertas ? "ABIERTO" : "CERRADO";
+        g.setColor(elevadorAqui ? new Color(30, 132, 73) : Color.DARK_GRAY);
+        g.drawString("Elev " + txtPisoElev + " [" + txtPuertas + "] "
+                + e.cabinaOcup + "/" + e.cabinaCap, 845, 314);
+
+        // 3. Cabina interior (verde si está en este piso; gris punteado si está en otro)
+        if (elevadorAqui) {
+            g.setColor(e.puertasElevadorAbiertas
+                    ? new Color(46, 204, 113, 190)   // Verde brillante: puertas abiertas aquí
+                    : new Color(39, 174, 96, 140));  // Verde medio: presente con puertas cerradas
+            g.fillRect(895, 345, 70, 70);
+            g.setColor(new Color(30, 132, 73));
+            g.drawRect(895, 345, 70, 70);
+        } else {
+            g.setColor(new Color(220, 224, 226));
+            g.fillRect(895, 345, 70, 70);
+            float[] dash = {4f, 4f};
+            g.setColor(Color.GRAY);
+            g.setStroke(new BasicStroke(1.2f, BasicStroke.CAP_BUTT, BasicStroke.JOIN_MITER, 10f, dash, 0f));
+            g.drawRect(895, 345, 70, 70);
+            g.setStroke(new BasicStroke(1f));
+        }
+
+        // 4. Pasajeros dentro de la cabina (solo se dibujan si la cabina está en este piso)
+        if (elevadorAqui) {
+            for (int k = 0; k < pasajerosGlobales.size(); k++) {
+                int[] p = Escena.posCabina(k);
+                g.setColor(new Color(230, 126, 34));
+                g.fillOval(p[0] - 6, p[1] - 6, 12, 12);
+                g.setColor(Color.DARK_GRAY);
+                g.drawOval(p[0] - 6, p[1] - 6, 12, 12);
+            }
         }
 
         // Fila QueueElevator: casillas Ew.
@@ -481,10 +514,18 @@ public class VisorEdificio extends JPanel {
             return "QueueElevator · esperando " + e.ewEsp;
         }
         if (enRect(lx, ly, 895, 345, 70, 70)) {
-            String ids = e.agentes.stream().filter(a -> "Cabina".equals(a.ubicacion))
-                    .map(a -> a.id).reduce("", (s, i) -> s + " " + i);
-            return "Elevator cabina: " + recursosM.ecCabinaElevador.getOcupados() + "/"
-                    + recursosM.ecCabinaElevador.getCapacidadM() + " · piso:" + ids;
+            List<String> ids = new ArrayList<>();
+            for (Escena escPiso : recursosM.getEscenas().values()) {
+                for (Escena.Ag a : escPiso.agentes) {
+                    if ("Cabina".equals(a.ubicacion)) {
+                        ids.add(a.id + "(P" + escPiso.piso + ")");
+                    }
+                }
+            }
+            String ubi = (e.pisoElevador == 0) ? "Universidad (0)" : "Piso " + e.pisoElevador;
+            return "Elevador en " + ubi + " (" + (e.puertasElevadorAbiertas ? "Abierto" : "Cerrado") + ") · "
+                    + e.cabinaOcup + "/" + e.cabinaCap + " · abordo: "
+                    + (ids.isEmpty() ? "ninguno" : String.join(", ", ids));
         }
         for (Escena.Ag a : e.agentes) {
             if ("G".equals(a.forma) && a.cu >= 0) {

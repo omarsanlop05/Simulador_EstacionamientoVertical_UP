@@ -124,62 +124,80 @@ public abstract class AgentePiso extends AgenteBase {
     // Quien llama ya tomó el aforo del piso (entrarAforo) y lo libera al terminar (salirAforo).
     protected void visitarUniversidad(CrucePeatonalMonitor x) throws InterruptedException {
         boolean tieneEw = false;
-        boolean tieneEc = false;
+        boolean enCabina = false;
+        int pisoActual = piso();
+        int orig = pisoActual;
+        int dest = 0; // 0 = Universidad
         aPie = true;
         try {
             cruzarComoPeaton(x);
 
-            // 1. Llega a la fila de espera del elevador (Ew)
+            // 1. Fila de espera del elevador (Ew)
             estadoActual = EstadoBPMN.ESPERANDO_ELEVADOR;
             recursos.ewEsperaElevador.entrar();
             tieneEw = true;
             dormir(400);
 
-            // 2. Espera cabina / apertura de puertas (Ec)
+            // 2. Espera a que el elevador llegue a este piso y abra puertas (Ec)
             estadoActual = EstadoBPMN.ESPERANDO_PUERTAS_ELEVADOR;
-            pedirGlobal("EC");
-            tieneEc = true;
+            boolean yaLlamo = false;
+            while (!maestro.intentarSubirElevador(orig, dest, yaLlamo)) {
+                yaLlamo = true;
+                maestro.esperarSiPausado();
+                Thread.sleep(100);
+            }
+            enCabina = true;
             recursos.ewEsperaElevador.salir();
             tieneEw = false;
-            salirAforo(); // sale del piso al subir a la cabina
-            dormir(config.timerPuertasElevador); // abordaje y cierre de puertas
+            salirAforo(); // sale del piso dentro de la cabina
 
-            // 3. Viaje hacia la universidad
+            // 3. Viaja en grupo hasta que el elevador abra puertas en Universidad (piso 0)
             estadoActual = EstadoBPMN.EN_CABINA_ELEVADOR;
-            dormir(config.tElevador);
-            dormir(config.timerPuertasElevador); // apertura de puertas al llegar
-            soltarGlobal("EC");
-            tieneEc = false;
+            while (!maestro.intentarBajarElevador(dest)) {
+                maestro.esperarSiPausado();
+                Thread.sleep(100);
+            }
+            enCabina = false;
 
-            // 4. Estancia en universidad
+            // 4. Estancia en Universidad
             estadoActual = EstadoBPMN.PERMANECIENDO_UNIVERSIDAD;
             dormir(estancia);
 
-            // 5. Regreso: espera aforo del piso y puertas del elevador
+            // 5. Regreso desde Universidad (0) hacia este piso (pisoActual)
+            orig = 0;
+            dest = pisoActual;
             entrarAforo();
             estadoActual = EstadoBPMN.ESPERANDO_PUERTAS_ELEVADOR;
-            pedirGlobal("EC");
-            tieneEc = true;
-            dormir(config.timerPuertasElevador); // abordaje
+            yaLlamo = false;
+            while (!maestro.intentarSubirElevador(orig, dest, yaLlamo)) {
+                yaLlamo = true;
+                maestro.esperarSiPausado();
+                Thread.sleep(100);
+            }
+            enCabina = true;
 
             estadoActual = EstadoBPMN.EN_CABINA_ELEVADOR;
-            dormir(config.tElevador);
-            dormir(config.timerPuertasElevador); // descenso
-            soltarGlobal("EC");
-            tieneEc = false;
+            while (!maestro.intentarBajarElevador(dest)) {
+                maestro.esperarSiPausado();
+                Thread.sleep(100);
+            }
+            enCabina = false;
 
             cruzarComoPeaton(x);
         } finally {
             if (tieneEw) {
                 recursos.ewEsperaElevador.salir();
             }
-            if (tieneEc) {
-                soltarGlobal("EC");
+            if (enCabina) {
+                maestro.cancelarElevador(orig, dest, true);
+            } else if (estadoActual == EstadoBPMN.ESPERANDO_PUERTAS_ELEVADOR) {
+                maestro.cancelarElevador(orig, dest, false);
             }
             aPie = false;
         }
     }
 
+    
     protected void cruzarComoPeaton(CrucePeatonalMonitor x) throws InterruptedException {
         estadoActual = EstadoBPMN.ESPERANDO_CRUCE_PEATON;
         x.entrarPeaton();
