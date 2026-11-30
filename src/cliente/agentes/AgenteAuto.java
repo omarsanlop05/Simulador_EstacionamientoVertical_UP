@@ -22,11 +22,11 @@ public class AgenteAuto extends AgentePiso {
             if (fase == Fase.ENTRADA) {
                 // Caseta entrada (Cv -> Cv'): recurso del maestro, solo en el piso 1
                 estadoActual = EstadoBPMN.ESPERANDO_CASETA_ENTRADA;
-                maestro.pedir("CV");
+                pedirGlobal("CV");
                 tieneCv = true;
                 estadoActual = EstadoBPMN.CRUZANDO_CASETA_ENTRADA;
                 dormir(config.timerCaseta);
-                maestro.soltar("CV");
+                soltarGlobal("CV");
                 tieneCv = false;
                 fase = Fase.SUBIENDO;
             }
@@ -34,7 +34,7 @@ public class AgenteAuto extends AgentePiso {
             if (fase == Fase.SUBIENDO) {
                 // Consultar admisión del piso al maestro (Ap)
                 estadoActual = EstadoBPMN.CONSULTANDO_CUPO_TCP;
-                boolean cupo = maestro.intentar("AP");
+                boolean cupo = intentarGlobal("AP");
                 if (cupo) {
                     tieneAp = true;
                 }
@@ -53,7 +53,7 @@ public class AgenteAuto extends AgentePiso {
                     return;
                 }
                 if (!cupo) {
-                    maestro.pedir("AP"); // último piso: espera sin retener Q
+                    pedirGlobal("AP"); // último piso: espera sin retener Q
                     tieneAp = true;
                 }
 
@@ -93,7 +93,7 @@ public class AgenteAuto extends AgentePiso {
                 tieneCu = false;
                 recursos.mzZonaManiobra.salir();  // Mz'
                 tieneMz = false;
-                maestro.soltar("AP");             // Ap'
+                soltarGlobal("AP");             // Ap'
                 tieneAp = false;
             } else {
                 // BAJANDO: llegó por la rampa desde el piso superior
@@ -107,11 +107,11 @@ public class AgenteAuto extends AgentePiso {
             if (piso() == 1) {
                 // Caseta de salida Cs -> Cs' -> Q'
                 estadoActual = EstadoBPMN.ESPERANDO_CASETA_SALIDA;
-                maestro.pedir("CS");
+                pedirGlobal("CS");
                 tieneCs = true;
                 estadoActual = EstadoBPMN.CRUZANDO_CASETA_SALIDA;
                 dormir(config.timerCaseta);
-                maestro.soltar("CS");
+                soltarGlobal("CS");
                 tieneCs = false;
                 recursos.qCallePiso.salir();
                 tieneQ = false;
@@ -130,9 +130,9 @@ public class AgenteAuto extends AgentePiso {
             if (tieneCu) recursos.cuCubiculosAuto.salir();
             if (tieneQ) recursos.qCallePiso.salir();
             salirAforo();
-            if (tieneCv) maestro.soltar("CV");
-            if (tieneCs) maestro.soltar("CS");
-            if (tieneAp) maestro.soltar("AP");
+            if (tieneCv) soltarGlobal("CV");
+            if (tieneCs) soltarGlobal("CS");
+            if (tieneAp) soltarGlobal("AP");
         }
     }
 }

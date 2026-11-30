@@ -10,6 +10,7 @@ public class Escena {
     public int qOcup, qCap, aforoOcup, aforoCap;
     public int x1p, x1a, x1w, x2p, x2a, x2w;
     public int ewEsp, mzEsp;
+    public int ewOcup, mzOcup, cnOcup, cnCap;
 
     // Estado del elevador físico (piso 0 = Universidad, 1..N = Estacionamiento)
     public int pisoElevador = 0;
@@ -71,7 +72,9 @@ public class Escena {
                 .append(ewEsp).append(';').append(mzEsp).append(';')
                 .append(aforoOcup).append(';').append(aforoCap).append(';')
                 .append(pisoElevador).append(';').append(puertasElevadorAbiertas ? 1 : 0).append(';')
-                .append(dirElevador).append(';').append(cabinaOcup).append(';').append(cabinaCap);
+                .append(dirElevador).append(';').append(cabinaOcup).append(';').append(cabinaCap)
+                .append(';').append(ewOcup).append(';').append(mzOcup)
+                .append(';').append(cnOcup).append(';').append(cnCap);
         for (Ag a : agentes) {
             sb.append("|A;").append(limpio(a.id)).append(';').append(limpio(a.tipo)).append(';')
                     .append(limpio(a.hilo)).append(';').append(limpio(a.estado)).append(';')
@@ -104,6 +107,12 @@ public class Escena {
                 e.x2p = ent(f[12]); e.x2a = ent(f[13]); e.x2w = ent(f[14]);
                 e.ewEsp = ent(f[15]); e.mzEsp = ent(f[16]);
                 e.aforoOcup = ent(f[17]); e.aforoCap = ent(f[18]);
+                if (f.length >= 28) {
+                    e.ewOcup = ent(f[24]);
+                    e.mzOcup = ent(f[25]);
+                    e.cnOcup = ent(f[26]);
+                    e.cnCap = ent(f[27]);
+                }
                 if (f.length >= 24) {
                     e.pisoElevador = ent(f[19]);
                     e.puertasElevadorAbiertas = "1".equals(f[20]);
@@ -111,6 +120,7 @@ public class Escena {
                     e.cabinaOcup = ent(f[22]);
                     e.cabinaCap = ent(f[23]);
                 }
+                
             } else if (f[0].equals("A") && f.length >= 21) {
                 Ag a = new Ag();
                 a.id = f[1]; a.tipo = f[2]; a.hilo = f[3]; a.estado = f[4];

@@ -41,6 +41,30 @@ public abstract class AgentePiso extends AgenteBase {
     protected int piso() { return maestro.getIdPiso(); }
     protected int pisos() { return config.pisos; }
 
+    private final java.util.Set<String> globalesRetenidos = java.util.concurrent.ConcurrentHashMap.newKeySet();
+
+    public java.util.Set<String> getGlobalesRetenidos() {
+        return java.util.Set.copyOf(globalesRetenidos);
+    }
+
+    protected void pedirGlobal(String clave) throws InterruptedException {
+        maestro.pedir(clave);
+        globalesRetenidos.add(clave);
+    }
+
+    protected boolean intentarGlobal(String clave) {
+        boolean ok = maestro.intentar(clave);
+        if (ok) {
+            globalesRetenidos.add(clave);
+        }
+        return ok;
+    }
+
+    protected void soltarGlobal(String clave) {
+        globalesRetenidos.remove(clave);
+        maestro.soltar(clave);
+    }
+
     // Espera en tiempo virtual por tramos: respeta pausa y cambios de velocidad en vivo.
     protected void dormir(int ms) throws InterruptedException {
         double restanteVirtual = Math.max(0, ms);
@@ -104,31 +128,44 @@ public abstract class AgentePiso extends AgenteBase {
         aPie = true;
         try {
             cruzarComoPeaton(x);
+
+            // 1. Llega a la fila de espera del elevador (Ew)
             estadoActual = EstadoBPMN.ESPERANDO_ELEVADOR;
             recursos.ewEsperaElevador.entrar();
             tieneEw = true;
             dormir(400);
 
-            maestro.pedir("EC");
+            // 2. Espera cabina / apertura de puertas (Ec)
+            estadoActual = EstadoBPMN.ESPERANDO_PUERTAS_ELEVADOR;
+            pedirGlobal("EC");
             tieneEc = true;
             recursos.ewEsperaElevador.salir();
             tieneEw = false;
-            salirAforo(); // sale del piso en la cabina
+            salirAforo(); // sale del piso al subir a la cabina
+            dormir(config.timerPuertasElevador); // abordaje y cierre de puertas
 
+            // 3. Viaje hacia la universidad
             estadoActual = EstadoBPMN.EN_CABINA_ELEVADOR;
             dormir(config.tElevador);
-            maestro.soltar("EC");
+            dormir(config.timerPuertasElevador); // apertura de puertas al llegar
+            soltarGlobal("EC");
             tieneEc = false;
 
+            // 4. Estancia en universidad
             estadoActual = EstadoBPMN.PERMANECIENDO_UNIVERSIDAD;
             dormir(estancia);
 
-            entrarAforo(); // espera arriba si el piso está lleno
-            maestro.pedir("EC");
+            // 5. Regreso: espera aforo del piso y puertas del elevador
+            entrarAforo();
+            estadoActual = EstadoBPMN.ESPERANDO_PUERTAS_ELEVADOR;
+            pedirGlobal("EC");
             tieneEc = true;
+            dormir(config.timerPuertasElevador); // abordaje
+
             estadoActual = EstadoBPMN.EN_CABINA_ELEVADOR;
             dormir(config.tElevador);
-            maestro.soltar("EC");
+            dormir(config.timerPuertasElevador); // descenso
+            soltarGlobal("EC");
             tieneEc = false;
 
             cruzarComoPeaton(x);
@@ -137,16 +174,17 @@ public abstract class AgentePiso extends AgenteBase {
                 recursos.ewEsperaElevador.salir();
             }
             if (tieneEc) {
-                maestro.soltar("EC");
+                soltarGlobal("EC");
             }
             aPie = false;
         }
     }
 
     protected void cruzarComoPeaton(CrucePeatonalMonitor x) throws InterruptedException {
-        estadoActual = EstadoBPMN.CRUZANDO_CALLE_PEATON;
+        estadoActual = EstadoBPMN.ESPERANDO_CRUCE_PEATON;
         x.entrarPeaton();
         try {
+            estadoActual = EstadoBPMN.CRUZANDO_CALLE_PEATON;
             dormir(config.timerCruce);
         } finally {
             x.salirPeaton();

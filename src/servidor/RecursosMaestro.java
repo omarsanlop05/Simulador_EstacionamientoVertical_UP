@@ -40,6 +40,8 @@ public class RecursosMaestro {
     private final Deque<String> bitacora = new ConcurrentLinkedDeque<>();
     private final AtomicInteger versionBitacora = new AtomicInteger();
 
+    private final Map<String, String> enTransito = new ConcurrentHashMap<>();
+
     // Velocidad efectiva y control global de la simulación.
     public volatile double velocidad;
     public volatile boolean turbo;
@@ -128,6 +130,10 @@ public class RecursosMaestro {
     // Vehículo que migra a otro piso: queda encolado hasta que ese piso lo pida.
     public void encolarMigracion(int destino, String rec) {
         migraciones.computeIfAbsent(destino, k -> new ConcurrentLinkedQueue<>()).add(rec);
+        String[] f = rec.split(",", -1);
+        if (f.length >= 4) {
+            enTransito.put(f[1], destino + "," + rec); // id -> "destino,tipo,id,fase,estancia"
+        }
         registrarEvento("Migración encolada hacia Piso " + destino);
     }
 
@@ -138,12 +144,22 @@ public class RecursosMaestro {
         if (cola != null) {
             for (String r; (r = cola.poll()) != null; ) {
                 lista.add(r);
+                String[] f = r.split(",", -1);
+                if (f.length >= 2) {
+                    enTransito.remove(f[1]);
+                }
             }
         }
         return lista;
     }
 
+    public Map<String, String> getEnTransito() {
+        return Map.copyOf(enTransito);
+    }
+
     public void publicarEscena(int piso, Escena e) {
+        e.cabinaOcup = ecCabinaElevador.getOcupados();
+        e.cabinaCap = ecCabinaElevador.getCapacidadM();
         escenas.put(piso, e);
     }
 

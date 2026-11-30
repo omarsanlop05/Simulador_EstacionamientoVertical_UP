@@ -17,14 +17,14 @@ import java.util.Map;
 // Tablero del sistema maestro: barra de controles, canvas del edificio,
 // tabla de agentes, resumen de recursos y bitácora TCP.
 public class DashboardMaestro extends JFrame {
+    private final JLabel[] tarjetas = new JLabel[6];
     private static final String[] ESTADOS_HILO =
-            {"RUNNABLE", "TIMED_WAITING", "WAITING", "BLOCKED", "TERMINATED"};
+            {"NEW", "RUNNABLE", "TIMED_WAITING", "WAITING", "BLOCKED", "TERMINATED"};
 
     private final RecursosMaestro recursosM;
     private final ServidorMaestroTCP servidor;
     private final VisorEdificio visor;
 
-    private final JLabel[] tarjetas = new JLabel[5];
     private final JTextArea txtResumen = new JTextArea();
     private final JTextArea txtBitacora = new JTextArea();
     private final DefaultTableModel modeloTabla;
@@ -265,9 +265,9 @@ public class DashboardMaestro extends JFrame {
     }
 
     private JPanel construirPanelThreads() {
-        JPanel panelThreads = new JPanel(new GridLayout(1, 5, 8, 8));
+        JPanel panelThreads = new JPanel(new GridLayout(1, 6, 8, 8));
         panelThreads.setBorder(BorderFactory.createTitledBorder("Estado de los Threads (todos los pisos)"));
-        Color[] colores = {new Color(220, 255, 220), new Color(220, 240, 255),
+        Color[] colores = {new Color(230, 230, 250), new Color(220, 255, 220), new Color(220, 240, 255),
                 new Color(255, 250, 205), new Color(255, 220, 220), new Color(235, 235, 235)};
         for (int i = 0; i < ESTADOS_HILO.length; i++) {
             tarjetas[i] = new JLabel(ESTADOS_HILO[i] + ": 0", SwingConstants.CENTER);
@@ -342,13 +342,33 @@ public class DashboardMaestro extends JFrame {
             sb.append(linea(en.getValue()));
         }
         sb.append("\n=== PISOS ===\n");
+        Map<String, Integer> porTipo = new java.util.TreeMap<>();
+        Map<String, Integer> porBpmn = new java.util.TreeMap<>();
+        for (Escena e : escenas.values()) {
+            for (Escena.Ag a : e.agentes) {
+                porTipo.merge(a.tipo, 1, Integer::sum);
+                porBpmn.merge(a.estado, 1, Integer::sum);
+            }
+        }
+        sb.append("\n=== TOTALES POR TIPO Y ESTADO BPMN ===\n");
+        sb.append("• Tipos: ").append(porTipo).append('\n');
+        porBpmn.forEach((k, v) -> sb.append("  - ").append(k).append(": ").append(v).append('\n'));
+
+        sb.append("\n=== PISOS Y OCUPACIÓN DE BUFFERS ===\n");
         for (Map.Entry<Integer, Escena> en : escenas.entrySet()) {
             Escena e = en.getValue();
             long fin = e.agentes.stream().filter(a -> "FINALIZADO".equals(a.estado)).count();
-            sb.append(String.format("piso %d: agentes=%d finalizados=%d cu=%d cb=%d Q=%d/%d Ew<=%d aforo=%d/%d X1:%dp/%da X2:%dp/%da%n",
+            sb.append(String.format(
+                    "piso %d: agentes=%d fin=%d | Cu=%d/%d Cb=%d/%d Q=%d/%d Ew=%d/%d Mz=%d/1 Cn=%d/%d aforo=%d/%d%n",
                     e.piso, e.agentes.size(), fin,
-                    contar(e, "cu"), contar(e, "cb"), e.qOcup, e.qCap, e.mEw,
-                    e.aforoOcup, e.aforoCap, e.x1p, e.x1a, e.x2p, e.x2a));
+                    contar(e, "cu"), e.mCu, contar(e, "cb"), e.mCb,
+                    e.qOcup, e.qCap, e.ewOcup, e.mEw, e.mzOcup, e.cnOcup, e.cnCap,
+                    e.aforoOcup, e.aforoCap));
+            sb.append("   Cu ocupados por: ").append(idsEnBuffer(e, "cu")).append('\n');
+            sb.append("   Cb ocupados por: ").append(idsEnBuffer(e, "cb")).append('\n');
+            sb.append("   Q  ocupados por: ").append(idsEnBuffer(e, "q")).append('\n');
+            sb.append("   Ew ocupados por: ").append(idsEnBuffer(e, "ew")).append('\n');
+            sb.append("   Cn ocupados por: ").append(idsEnBuffer(e, "cn")).append('\n');
         }
         txtResumen.setText(sb.toString());
 
@@ -383,6 +403,18 @@ public class DashboardMaestro extends JFrame {
                         a.retiene, a.estanciaMs / 1000});
             }
         }
+        for (String val : recursosM.getEnTransito().values()) {
+            String[] f = val.split(",", -1); // destino,tipo,id,fase,estancia
+            if (f.length >= 5) {
+                int dest = Integer.parseInt(f[0]);
+                String tipo = "bike".equals(f[1]) ? "Ciclista" : "Auto";
+                String estBpmn = "SUBIENDO".equals(f[3])
+                        ? EstadoBPMN.SUBIENDO_RAMPA.toString()
+                        : EstadoBPMN.BAJANDO_RAMPA.toString();
+                filas.add(new Object[]{dest, f[2], tipo, "TRANSITO_TCP", estBpmn,
+                        "En rampa -> Piso " + dest, "-", Integer.parseInt(f[4]) / 1000});
+            }
+        }
         filas.sort((f1, f2) -> {
             int c = Integer.compare((int) f1[0], (int) f2[0]);
             return c != 0 ? c : String.valueOf(f1[1]).compareTo(String.valueOf(f2[1]));
@@ -413,5 +445,24 @@ public class DashboardMaestro extends JFrame {
 
     private String linea(BufferGenerico b) {
         return String.format("• %s: %d/%d ocupados.%n", b.getNombre(), b.getOcupados(), b.getCapacidadM());
+    }
+
+    private String idsEnBuffer(Escena e, String buf) {
+        List<String> ids = new ArrayList<>();
+        for (Escena.Ag a : e.agentes) {
+            int slot = switch (buf) {
+                case "cu" -> a.cu;
+                case "cb" -> a.cb;
+                case "q"  -> a.q;
+                case "ew" -> a.ew;
+                case "cn" -> a.cn;
+                case "mz" -> a.mz;
+                default -> -1;
+            };
+            if (slot >= 0) {
+                ids.add(a.id + "(#" + (slot + 1) + ")");
+            }
+        }
+        return ids.isEmpty() ? "ninguno" : String.join(", ", ids);
     }
 }

@@ -21,11 +21,11 @@ public class AgenteCiclista extends AgentePiso {
             if (fase == Fase.ENTRADA) {
                 // Caseta vehicular de entrada (compartida con autos)
                 estadoActual = EstadoBPMN.ESPERANDO_CASETA_ENTRADA;
-                maestro.pedir("CV");
+                pedirGlobal("CV");
                 tieneCv = true;
                 estadoActual = EstadoBPMN.CRUZANDO_CASETA_ENTRADA;
                 dormir(config.timerCaseta);
-                maestro.soltar("CV");
+                soltarGlobal("CV");
                 tieneCv = false;
                 fase = Fase.SUBIENDO;
             }
@@ -85,11 +85,11 @@ public class AgenteCiclista extends AgentePiso {
             cruzarVehiculo();
             if (piso() == 1) {
                 estadoActual = EstadoBPMN.ESPERANDO_CASETA_SALIDA;
-                maestro.pedir("CS");
+                pedirGlobal("CS");
                 tieneCs = true;
                 estadoActual = EstadoBPMN.CRUZANDO_CASETA_SALIDA;
                 dormir(config.timerCaseta);
-                maestro.soltar("CS");
+                soltarGlobal("CS");
                 tieneCs = false;
                 recursos.qCallePiso.salir();
                 tieneQ = false;
@@ -107,8 +107,8 @@ public class AgenteCiclista extends AgentePiso {
             if (tieneCb) recursos.cbCubiculosBici.salir();
             if (tieneQ) recursos.qCallePiso.salir();
             salirAforo();
-            if (tieneCv) maestro.soltar("CV");
-            if (tieneCs) maestro.soltar("CS");
+            if (tieneCv) soltarGlobal("CV");
+            if (tieneCs) soltarGlobal("CS");
         }
     }
 

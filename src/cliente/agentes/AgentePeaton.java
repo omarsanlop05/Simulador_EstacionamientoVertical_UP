@@ -18,10 +18,11 @@ public class AgentePeaton extends AgentePiso {
             // afuera si el aforo a pie del piso ya está lleno
             estadoActual = EstadoBPMN.ESPERANDO_CASETA_PEATONAL;
             entrarAforo();
-            maestro.pedir("CP");
+            pedirGlobal("CP");
             tieneCp = true;
+            estadoActual = EstadoBPMN.CRUZANDO_CASETA_PEATONAL;
             dormir(config.timerCaseta / 2);
-            maestro.soltar("CP");
+            soltarGlobal("CP");
             tieneCp = false;
 
             // 2. Visita a la universidad a pie por Xwalk1 y el elevador
@@ -32,7 +33,7 @@ public class AgentePeaton extends AgentePiso {
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
         } finally {
-            if (tieneCp) maestro.soltar("CP");
+            if (tieneCp) soltarGlobal("CP");
             salirAforo();
         }
     }

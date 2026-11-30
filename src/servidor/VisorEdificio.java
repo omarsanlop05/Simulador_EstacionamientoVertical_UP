@@ -7,9 +7,11 @@ import javax.swing.text.JTextComponent;
 import java.awt.*;
 import java.awt.event.KeyEvent;
 import java.awt.event.MouseEvent;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.ArrayList;
 import java.util.concurrent.ConcurrentHashMap;
 
 // Lienzo del edificio en el maestro: dibuja la escena del piso seleccionado
@@ -226,18 +228,33 @@ public class VisorEdificio extends JPanel {
         pintarCruce(g, Escena.X1_X, e.x1p + e.x1a, "Xwalk1");
         pintarCruce(g, Escena.X2_X, e.x2p + e.x2a, "Xwalk2");
 
-        // Elevador + cabina (conteo GLOBAL del maestro).
+        // Elevador + cabina (conteo y pasajeros GLOBALES del maestro).
+        List<String> pasajerosGlobales = new ArrayList<>();
+        for (Escena escPiso : recursosM.getEscenas().values()) {
+            for (Escena.Ag ag : escPiso.agentes) {
+                if ("Cabina".equals(ag.ubicacion)) {
+                    pasajerosGlobales.add(ag.id + "(P" + escPiso.piso + ")");
+                }
+            }
+        }
         g.setColor(new Color(236, 240, 241));
         g.fillRect(880, 320, 100, 110);
         g.setColor(Color.DARK_GRAY);
         g.drawRect(880, 320, 100, 110);
         g.drawString("Elevador " + recursosM.ecCabinaElevador.getOcupados()
                 + "/" + recursosM.ecCabinaElevador.getCapacidadM(), 882, 314);
-        boolean algunPasajero = e.agentes.stream().anyMatch(a -> "Cabina".equals(a.ubicacion));
-        g.setColor(algunPasajero ? new Color(231, 76, 60, 160) : new Color(189, 195, 199));
+        g.setColor(!pasajerosGlobales.isEmpty() ? new Color(231, 76, 60, 160) : new Color(189, 195, 199));
         g.fillRect(895, 345, 70, 70);
         g.setColor(Color.DARK_GRAY);
         g.drawRect(895, 345, 70, 70);
+
+        for (int k = 0; k < pasajerosGlobales.size(); k++) {
+            int[] p = Escena.posCabina(k);
+            g.setColor(new Color(230, 126, 34));
+            g.fillOval(p[0] - 6, p[1] - 6, 12, 12);
+            g.setColor(Color.DARK_GRAY);
+            g.drawOval(p[0] - 6, p[1] - 6, 12, 12);
+        }
 
         // Fila QueueElevator: casillas Ew.
         g.setColor(Color.DARK_GRAY);

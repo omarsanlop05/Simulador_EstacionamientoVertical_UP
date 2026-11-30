@@ -29,6 +29,10 @@ public class FotoPiso {
         e.x2w = r.cruceX2.getEsperandoTotal();
         e.ewEsp = r.ewEsperaElevador.getEsperando();
         e.mzEsp = r.mzZonaManiobra.getEsperando();
+        e.ewOcup = r.ewEsperaElevador.getOcupados();
+        e.mzOcup = r.mzZonaManiobra.getOcupados();
+        e.cnOcup = r.cnConosGuardia.getOcupados();
+        e.cnCap = r.cnConosGuardia.getCapacidadM();
 
         // Índices de filas/cruces (orden de la lista de agentes).
         int iEntrada = 0, iSalida = 0, iPeatones = 0, iX1 = 0, iX2 = 0, iFilaEw = 0, iCabina = 0, iManiobra = 0;
@@ -94,6 +98,25 @@ public class FotoPiso {
                     if (ag.isSaliendo() || bajando || a.q < 0) { a.x = 290; a.y = Escena.CARRIL_CY; }
                     else { int[] p = Escena.posQ(a.q); a.x = p[0]; a.y = p[1]; }
                     a.forma = "V"; a.ubicacion = "Xwalk1";
+                }
+                case CRUZANDO_CASETA_PEATONAL -> {
+                    a.x = 95;
+                    a.y = 55;
+                    a.forma = "P";
+                    a.ubicacion = "Caseta peatonal (Cp)";
+                }
+                case ESPERANDO_CRUCE_PEATON -> {
+                    int cx = (peat ? Escena.X1_X : Escena.X2_X) + Escena.XW / 2;
+                    a.x = cx;
+                    a.y = 145; // banqueta justo antes del paso peatonal
+                    a.forma = "P";
+                    a.ubicacion = peat ? "Espera Xwalk1" : "Espera Xwalk2";
+                }
+                case ESPERANDO_PUERTAS_ELEVADOR -> {
+                    a.x = 868;
+                    a.y = 380; // justo frente a la puerta de la cabina (880, 320)
+                    a.forma = "P";
+                    a.ubicacion = "Puertas elevador";
                 }
                 case CRUZANDO_PASO_PEATONAL, CRUZANDO_COMO_VEHICULO -> {
                     a.x = Escena.X1_X + Escena.XW / 2.0; a.y = Escena.CARRIL_CY;
@@ -189,6 +212,11 @@ public class FotoPiso {
             case CRUZANDO_CALLE_PEATON -> h.add(ag instanceof AgentePeaton ? "Xwalk1" : "Xwalk2");
             case EN_CABINA_ELEVADOR -> h.add("Ec");
             default -> { }
+        }
+        for (String g : ag.getGlobalesRetenidos()) {
+            if (!h.contains(g)) {
+                h.add(g);
+            }
         }
         return String.join(", ", h);
     }

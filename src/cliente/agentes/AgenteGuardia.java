@@ -21,7 +21,7 @@ public class AgenteGuardia extends AgentePiso {
                 estadoActual = EstadoBPMN.ELIGIENDO_PISO;
                 recursos.cnConosGuardia.entrar();
                 tieneCn = true;
-                maestro.pedir("AP");
+                pedirGlobal("AP");
                 tieneAp = true;
 
                 // Bloquea cubículo Cu
@@ -37,7 +37,7 @@ public class AgenteGuardia extends AgentePiso {
                 estadoActual = EstadoBPMN.RETIRANDO_CONO;
                 recursos.cuCubiculosAuto.salir();
                 tieneCu = false;
-                maestro.soltar("AP");
+                soltarGlobal("AP");
                 tieneAp = false;
                 recursos.cnConosGuardia.salir();
                 tieneCn = false;
@@ -49,7 +49,7 @@ public class AgenteGuardia extends AgentePiso {
             Thread.currentThread().interrupt();
         } finally {
             if (tieneCu) recursos.cuCubiculosAuto.salir();
-            if (tieneAp) maestro.soltar("AP");
+            if (tieneAp) soltarGlobal("AP");
             if (tieneCn) recursos.cnConosGuardia.salir();
         }
     }
