@@ -80,6 +80,8 @@ javac -encoding UTF-8 -d bin $(find src -name "*.java")
 Levanta primero el **Maestro** y después los procesos **Piso** que quieras tener activos. `pisos` establece el límite de IDs que el Maestro puede asignar; el Piso 1 inicia los agentes sin esperar a que se conecten los demás pisos.
 Puedes realizar configuraciones de los agentes y tiempo antes de conectar los pisos ya sea editando directamente el contenido del archivo .conf o accediendo a la pestaña `Configuración` desde la UI en la esquina superior derecha.  A su vez, si no das el archivo como argumento se abrirá una ventana de configuración inicial en la cual también podrás guardar los parámetros ingresados en esa ocasión (sobreescribirá el archivo simulador.config).
 
+Nota: para poder ejecutar en una computadora separada, ambas deben de estar en la misma red, no tener bloqueos de firewall, el compilado debe ser con la misma versión de Java y en el archivo .conf o en la ventana de configuración el cliente debe poner la IP de la computadora que hace de servidor (revisar con `ifconfig` en Windows o `ifconfig` en Linux en cualquier consola).
+
 ### 1. Iniciar el proceso Maestro (Servidor + Interfaz Gráfica)
 
 ```bash
