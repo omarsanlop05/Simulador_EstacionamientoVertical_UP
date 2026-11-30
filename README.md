@@ -78,12 +78,12 @@ javac -encoding UTF-8 -d bin $(find src -name "*.java")
 ## Ejecución
 
 Levanta primero el **Maestro** y después los procesos **Piso** que quieras tener activos. `pisos` establece el límite de IDs que el Maestro puede asignar; el Piso 1 inicia los agentes sin esperar a que se conecten los demás pisos.
-Puedes realizar configuraciones de los agentes y tiempo antes de conectar los pisos ya sea editando directamente el contenido del archivo .conf o accediendo a la pestaña `Configuración` desde la UI en la esquina superior derecha.
+Puedes realizar configuraciones de los agentes y tiempo antes de conectar los pisos ya sea editando directamente el contenido del archivo .conf o accediendo a la pestaña `Configuración` desde la UI en la esquina superior derecha.  A su vez, si no das el archivo como argumento se abrirá una ventana de configuración inicial en la cual también podrás guardar los parámetros ingresados en esa ocasión (sobreescribirá el archivo simulador.config).
 
 ### 1. Iniciar el proceso Maestro (Servidor + Interfaz Gráfica)
 
 ```bash
-java -Dfile.encoding=UTF-8 -cp bin servidor.MainServidor simulador.conf
+java -cp bin servidor.MainServidor simulador.conf
 ```
 
 ### 2. Iniciar cada proceso Piso (en terminales separadas)
@@ -91,7 +91,7 @@ java -Dfile.encoding=UTF-8 -cp bin servidor.MainServidor simulador.conf
 Abre una terminal por cada piso que quieras iniciar (si `pisos=2`, puedes ejecutar el comando una o dos veces; el primer proceso registrado será el **Piso 1**, encargado de la entrada):
 
 ```bash
-java -Dfile.encoding=UTF-8 -cp bin cliente.MainPiso simulador.conf
+java -cp bin cliente.MainPiso simulador.conf
 ```
 
 * El **Piso 1** libera sus agentes inmediatamente; no espera a que los demás procesos se conecten.
