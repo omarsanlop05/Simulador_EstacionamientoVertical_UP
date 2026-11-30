@@ -12,7 +12,7 @@ El sistema modela la operación simultánea de cuatro tipos de agentes (`Auto`, 
 
 ### Arquitectura del sistema
 
-* **Proceso Maestro (`src/servidor/` y `src/vista/`)**
+* **Proceso Maestro (`src/servidor/`)**
   * Administra los recursos globales compartidos entre pisos: caseta vehicular de entrada (`CV`), caseta de salida (`CS`), caseta peatonal (`CP`), admisión/cupo por piso (`AP`) y cabina del elevador (`EC`).
   * Coordina la migración de vehículos entre pisos por rampa (`MIGRAR` / `RECIBIR`).
   * Recibe periódicamente la fotografía de escena (`SINCRONIZAR`) de cada piso y renderiza la interfaz gráfica, tablas individuales, totales de estados, ocupación de buffers y controles de simulación (velocidad, pausa y detención).
@@ -46,12 +46,7 @@ javac -version
 ├── src/
 │   ├── modelo/             # Estados BPMN, configuración, escena y primitivas concurrentes
 │   ├── servidor/           # Servidor TCP maestro y administración de recursos globales
-│   ├── vista/              # Interfaz gráfica, tablas, gráficos, configuración y créditos
-│   └── cliente/
-│       ├── MainPiso.java
-│       ├── ClienteMaestroTCP.java
-│       ├── FotoPiso.java
-│       ├── RecursosPiso.java
+│   └── cliente/            # Manejo de la conexión del cliente TCP, así como las diferentes funciones que realiza cada agente
 │       └── agentes/        # AgentePiso, AgenteAuto, AgenteCiclista, AgentePeaton, AgenteGuardia
 ├── config/                 # Archivos .conf de simulación
 └── README.md
@@ -83,6 +78,7 @@ javac -encoding UTF-8 -d bin $(find src -name "*.java")
 ## Ejecución
 
 Levanta primero el **Maestro** y después los procesos **Piso** que quieras tener activos. `pisos` establece el límite de IDs que el Maestro puede asignar; el Piso 1 inicia los agentes sin esperar a que se conecten los demás pisos.
+Puedes realizar configuraciones de los agentes y tiempo antes de conectar los pisos ya sea editando directamente el contenido del archivo .conf o accediendo a la pestaña `Configuración` desde la UI en la esquina superior derecha.
 
 ### 1. Iniciar el proceso Maestro (Servidor + Interfaz Gráfica)
 
