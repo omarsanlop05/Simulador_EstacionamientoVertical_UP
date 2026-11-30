@@ -34,25 +34,26 @@ public class AgenteCiclista extends AgentePiso {
                 // Cupo en la zona de bicis de este piso
                 estadoActual = EstadoBPMN.CONSULTANDO_CUPO_TCP;
                 boolean lugar = recursos.cbCubiculosBici.intentarEntrar();
-                if (lugar) {
-                    tieneCb = true;
-                }
-                if (!lugar && piso() < pisos()) {
+                tieneCb = lugar;
+                while (!lugar && !maestro.estaDetenido()) {
+                    int siguiente = siguientePisoActivo();
+                    if (siguiente == 0) {
+                        dormir(100);
+                        lugar = recursos.cbCubiculosBici.intentarEntrar();
+                        tieneCb = lugar;
+                        continue;
+                    }
                     estadoActual = EstadoBPMN.CIRCULANDO_CALLE;
-                    recursos.qCallePiso.entrar();
-                    tieneQ = true;
                     dormir(config.timerCirculacion);
-                    cruzarVehiculo();
+                    cruzarAdaptativo();
                     estadoActual = EstadoBPMN.SUBIENDO_RAMPA;
                     dormir(config.timerCirculacion);
-                    recursos.qCallePiso.salir();
-                    tieneQ = false;
-                    migrar(piso() + 1, Fase.SUBIENDO);
-                    return;
+                    if (migrar(siguiente, Fase.SUBIENDO)) {
+                        return;
+                    }
                 }
                 if (!lugar) {
-                    recursos.cbCubiculosBici.entrar(); // último piso: espera lugar
-                    tieneCb = true;
+                    return;
                 }
 
                 // Cruza de forma adaptativa y estaciona la bici
@@ -99,7 +100,7 @@ public class AgenteCiclista extends AgentePiso {
                 dormir(config.timerCirculacion);
                 recursos.qCallePiso.salir();
                 tieneQ = false;
-                migrar(piso() - 1, Fase.BAJANDO);
+                migrarAlPisoAnterior(Fase.BAJANDO);
             }
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();

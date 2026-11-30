@@ -14,10 +14,10 @@ import java.util.function.Consumer;
 // (simulador.conf) compartido por el maestro y los procesos piso.
 public class ConfiguracionSimulador {
     // Capacidades máximas (n) - Constantes del sistema
-    public static final int MAX_AUTOS = 50;
-    public static final int MAX_PEATONES = 200;
-    public static final int MAX_CICLISTAS = 30;
-    public static final int MAX_GUARDIAS = 5;
+    public static final int MAX_AUTOS = 350;
+    public static final int MAX_PEATONES = 400;
+    public static final int MAX_CICLISTAS = 330;
+    public static final int MAX_GUARDIAS = 50;
 
     public static final int MIN_CUBICULOS_AUTO_PISO = 10;
     public static final int MAX_CUBICULOS_AUTO_PISO = 20; // n para Cu
@@ -30,7 +30,7 @@ public class ConfiguracionSimulador {
     public static final int MAX_CONOS = 5;                // n para Cn
 
     // Edificio y agentes
-    public int pisos = 2;
+    public int pisos = 1;
     public int numAutos = 14;
     public int numPeatones = 4;
     public int numCiclistas = 3;

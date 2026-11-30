@@ -8,8 +8,8 @@
 ## Run
 - All params live in `simulador.conf` (`clave=valor`, `#` comments). Invalid values exit with one clean error line.
 1. Master (supervisor, table + floor canvas): `java -cp /tmp/simout servidor.MainServidor simulador.conf`
-2. One process per floor (no windows), launch `pisos` of them: `java -cp /tmp/simout cliente.MainPiso simulador.conf`
-   - Registration order = floor number; floor 1 is the entrance and waits until all floors are connected.
+2. One process per active floor (no windows): `java -cp /tmp/simout cliente.MainPiso simulador.conf`
+   - Registration order = floor ID; floor 1 is the entrance and starts agents without waiting for the configured maximum. `pisos` limits IDs the master can assign.
 - Master keys: Left/Right (Up/Down) switch floor, +/- speed 0.1, Tab toggles x4.
 - Headless master (`-Djava.awt.headless=true`) prints per-floor summaries every 2s (useful for tests).
 

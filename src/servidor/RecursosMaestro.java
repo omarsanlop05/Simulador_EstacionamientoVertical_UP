@@ -3,6 +3,7 @@ package servidor;
 import modelo.BufferGenerico;
 import modelo.ConfiguracionSimulador;
 import modelo.Escena;
+import modelo.Topologia;
 
 import java.time.LocalTime;
 import java.time.format.DateTimeFormatter;
@@ -36,6 +37,9 @@ public class RecursosMaestro {
     private final Map<Integer, BufferGenerico> cupoPorPiso = new ConcurrentHashMap<>();
     private final AtomicInteger contadorPisos = new AtomicInteger();
     private final ConcurrentSkipListSet<Integer> pisosActivos = new ConcurrentSkipListSet<>();
+    private final Map<Integer, Integer> capacidadApPorPiso = new ConcurrentHashMap<>();
+    private final Object lockTopologia = new Object();
+    private long versionTopologia;
     private final Map<Integer, Escena> escenas = new ConcurrentSkipListMap<>();
     private final Map<Integer, ConcurrentLinkedQueue<String>> migraciones = new ConcurrentHashMap<>();
     private final Deque<String> bitacora = new ConcurrentLinkedDeque<>();
@@ -116,42 +120,98 @@ public class RecursosMaestro {
     }
 
     public int registrarPiso(int mCubiculosAuto) {
-        int id = contadorPisos.incrementAndGet();
-        cupoPorPiso.put(id, new BufferGenerico("Ap (Cupo Autos Piso-" + id + ")", mCubiculosAuto));
-        pisosActivos.add(id);
+        int id;
+        synchronized (lockTopologia) {
+            if (contadorPisos.get() >= cfg.pisos) {
+                throw new IllegalStateException("límite de pisos configurado alcanzado");
+            }
+            id = contadorPisos.incrementAndGet();
+            capacidadApPorPiso.put(id, mCubiculosAuto);
+            cupoPorPiso.put(id, new BufferGenerico("Ap (Cupo Autos Piso-" + id + ")", mCubiculosAuto));
+            pisosActivos.add(id);
+            versionTopologia++;
+        }
         registrarEvento("Piso " + id + " conectado (cupo Ap=" + mCubiculosAuto + ")");
         return id;
     }
 
-    // Baja completa de un piso al desconectar: activos, escena, rampa y cupo.
+    public boolean reconectarPiso(int piso) {
+        synchronized (lockTopologia) {
+            Integer capacidad = capacidadApPorPiso.get(piso);
+            if (capacidad == null || pisosActivos.contains(piso)) {
+                return false;
+            }
+            cupoPorPiso.put(piso, new BufferGenerico("Ap (Cupo Autos Piso-" + piso + ")", capacidad));
+            pisosActivos.add(piso);
+            versionTopologia++;
+        }
+        registrarEvento("Piso " + piso + " reconectado");
+        return true;
+    }
+
     public void desconectarPiso(int piso) {
-        pisosActivos.remove(piso);
-        escenas.remove(piso);
-        migraciones.remove(piso);
-        cupoPorPiso.remove(piso);
+        synchronized (lockTopologia) {
+            if (!pisosActivos.remove(piso)) {
+                return;
+            }
+            escenas.remove(piso);
+            ConcurrentLinkedQueue<String> cola = migraciones.remove(piso);
+            if (cola != null) {
+                for (String rec : cola) {
+                    String[] partes = rec.split(",", -1);
+                    if (partes.length > 1) {
+                        enTransito.remove(partes[1]);
+                    }
+                }
+            }
+            cupoPorPiso.remove(piso);
+            versionTopologia++;
+        }
+        elevador.desconectarPiso(piso);
         registrarEvento("Piso " + piso + " desconectado");
     }
 
+    public Topologia getTopologia() {
+        synchronized (lockTopologia) {
+            return new Topologia(versionTopologia, 1, List.copyOf(pisosActivos));
+        }
+    }
+
+    public boolean pisoActivo(int piso) {
+        return pisosActivos.contains(piso);
+    }
+
     // Vehículo que migra a otro piso: queda encolado hasta que ese piso lo pida.
-    public void encolarMigracion(int destino, String rec) {
-        migraciones.computeIfAbsent(destino, k -> new ConcurrentLinkedQueue<>()).add(rec);
-        String[] f = rec.split(",", -1);
-        if (f.length >= 4) {
-            enTransito.put(f[1], destino + "," + rec); // id -> "destino,tipo,id,fase,estancia"
+    public boolean encolarMigracion(int destino, String rec) {
+        synchronized (lockTopologia) {
+            if (!pisosActivos.contains(destino)) {
+                return false;
+            }
+            migraciones.computeIfAbsent(destino, k -> new ConcurrentLinkedQueue<>()).add(rec);
+            String[] f = rec.split(",", -1);
+            if (f.length >= 4) {
+                enTransito.put(f[1], destino + "," + rec);
+            }
         }
         registrarEvento("Migración encolada hacia Piso " + destino);
+        return true;
     }
 
     // Vacía la cola de migraciones pendientes de un piso.
     public List<String> recibirMigraciones(int piso) {
         List<String> lista = new ArrayList<>();
-        ConcurrentLinkedQueue<String> cola = migraciones.get(piso);
-        if (cola != null) {
-            for (String r; (r = cola.poll()) != null; ) {
-                lista.add(r);
-                String[] f = r.split(",", -1);
-                if (f.length >= 2) {
-                    enTransito.remove(f[1]);
+        synchronized (lockTopologia) {
+            if (!pisosActivos.contains(piso)) {
+                return lista;
+            }
+            ConcurrentLinkedQueue<String> cola = migraciones.get(piso);
+            if (cola != null) {
+                for (String r; (r = cola.poll()) != null; ) {
+                    lista.add(r);
+                    String[] f = r.split(",", -1);
+                    if (f.length >= 2) {
+                        enTransito.remove(f[1]);
+                    }
                 }
             }
         }

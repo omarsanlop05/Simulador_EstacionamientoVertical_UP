@@ -82,26 +82,24 @@ javac -encoding UTF-8 -d bin $(find src -name "*.java")
 
 ## Ejecución
 
-El sistema requiere levantar primero el **Maestro** y después un proceso **Piso** por cada nivel configurado en el parámetro `pisos` del archivo `.conf`.
+Levanta primero el **Maestro** y después los procesos **Piso** que quieras tener activos. `pisos` establece el límite de IDs que el Maestro puede asignar; el Piso 1 inicia los agentes sin esperar a que se conecten los demás pisos.
 
 ### 1. Iniciar el proceso Maestro (Servidor + Interfaz Gráfica)
 
 ```bash
-java -Dfile.encoding=UTF-8 -cp bin servidor.MainMaestro config/simulador.conf
+java -Dfile.encoding=UTF-8 -cp bin servidor.MainServidor simulador.conf
 ```
-
-*(Si tu clase principal del servidor tiene otro nombre o ruta, sustituye `servidor.MainMaestro` por el nombre correspondiente.)*
 
 ### 2. Iniciar cada proceso Piso (en terminales separadas)
 
-Abre una terminal por cada piso (si `pisos=2`, ejecuta el comando dos veces; el primer proceso registrado será el **Piso 1**, encargado de la entrada):
+Abre una terminal por cada piso que quieras iniciar (si `pisos=2`, puedes ejecutar el comando una o dos veces; el primer proceso registrado será el **Piso 1**, encargado de la entrada):
 
 ```bash
-java -Dfile.encoding=UTF-8 -cp bin cliente.MainPiso config/simulador.conf
+java -Dfile.encoding=UTF-8 -cp bin cliente.MainPiso simulador.conf
 ```
 
-* El **Piso 1** espera automáticamente hasta que todos los pisos configurados estén conectados antes de liberar autos, ciclistas y peatones.
-* Los vehículos que no encuentran cupo en un piso cruzan la calle, suben por la rampa y migran automáticamente vía TCP al piso siguiente.
+* El **Piso 1** libera sus agentes inmediatamente; no espera a que los demás procesos se conecten.
+* La topología activa se actualiza con cada conexión o desconexión. Los vehículos que no encuentran cupo migran al siguiente piso activo.
 
 ---
 
@@ -110,7 +108,7 @@ java -Dfile.encoding=UTF-8 -cp bin cliente.MainPiso config/simulador.conf
 | Parámetro | Descripción |
 | :--- | :--- |
 | `hostMaestro` / `puertoMaestro` | Dirección IP/host y puerto TCP del servidor Maestro. |
-| `pisos` | Número total de pisos (clientes) que se conectarán a la simulación. |
+| `pisos` | Límite de IDs de piso que el Maestro puede asignar; no es una barrera de arranque. |
 | `numAutos`, `numCiclistas`, `numPeatones`, `numGuardias` | Cantidad de agentes concurrentes por tipo. |
 | `mCubiculosAuto`, `mCubiculosBici`, `mEsperaElevador`, `mConos` | Capacidades de los buffers locales por piso (`Cu`, `Cb`, `Ew`, `Cn`). |
 | `timerCaseta`, `timerCirculacion`, `timerCruce`, `timerEstacionar`, `tElevador`, `timerConoGuardia` | Tiempos base de espera/operación (ms) en cada etapa BPMN. |
@@ -124,16 +122,17 @@ java -Dfile.encoding=UTF-8 -cp bin cliente.MainPiso config/simulador.conf
 | Comando | Dirección | Función |
 | :--- | :--- | :--- |
 | `REGISTRAR_PISO:<mCu>` | Piso → Maestro | Registra el piso y recibe su identificador (`PISO:<id>`). |
+| `RECONECTAR_PISO:<id>` | Piso → Maestro | Reactiva el ID retenido por un proceso piso que reconecta. |
 | `PISOS` | Piso → Maestro | Consulta cuántos pisos están conectados actualmente. |
 | `PEDIR:<REC>` / `SOLTAR:<REC>` | Piso → Maestro | Solicita o libera recursos globales (`CV`, `CS`, `CP`, `AP`, `EC`). |
 | `MIGRAR:<destino>,<reg>` | Piso → Maestro | Transfiere un agente (`tipo,id,fase,estancia`) al piso destino. |
 | `RECIBIR` | Piso → Maestro | Recupera agentes que migraron hacia este piso. |
-| `SINCRONIZAR:<escena>` | Piso → Maestro | Envía la escena actual del piso y recibe control (`factor`, `PAUSA` / `ACTIVO`, `DETENER`). |
+| `SINCRONIZAR:<escena>` | Piso → Maestro | Envía la escena y recibe control junto con la topología activa (piso de entrada, último piso y lista de IDs). |
 
 ---
 
 ## Solución de problemas comunes
 
-* **El Piso 1 se queda en `esperando pisos: 1/N`**: faltan levantar procesos `cliente.MainPiso` adicionales hasta completar `pisos`.
+* **No se registra un piso adicional**: revisa que `pisos` sea al menos el mayor ID que el Maestro necesita asignar.
 * **Caracteres extraños en consola o GUI**: verificar que se compiló con `-encoding UTF-8` y se ejecutó con `-Dfile.encoding=UTF-8`.
 * **Error de conexión al Maestro**: confirmar que el Maestro ya esté escuchando en `hostMaestro:puertoMaestro` y que el firewall local no bloquee el puerto.

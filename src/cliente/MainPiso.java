@@ -36,6 +36,9 @@ public class MainPiso {
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             return;
+        } catch (IllegalStateException e) {
+            System.err.println("Error de registro del piso: " + e.getMessage());
+            return;
         }
         int piso = maestro.getIdPiso();
         System.out.println("[Piso " + piso + "] conectado");
@@ -45,29 +48,7 @@ public class MainPiso {
             registrar(agentes, new AgenteGuardia(String.format("guard%d%02d", piso, i), recursos, cfg, maestro));
         }
 
-        // El piso 1 es la entrada: espera a que estén conectados todos los pisos
         if (piso == 1) {
-            int vistos = -1;
-            try {
-                while (!maestro.estaDetenido()) {
-                    int n = maestro.pisos();
-                    if (n >= cfg.pisos) {
-                        break;
-                    }
-                    if (n != vistos) {
-                        System.out.println("[Piso 1] esperando pisos: " + n + "/" + cfg.pisos);
-                        vistos = n;
-                    }
-                    Thread.sleep(500);
-                }
-            } catch (InterruptedException e) {
-                Thread.currentThread().interrupt();
-                maestro.cerrarDefinitivo();
-                return;
-            }
-            if (maestro.estaDetenido()) {
-                return;
-            }
             Random rnd = new Random();
             for (int i = 1; i <= cfg.numAutos; i++) {
                 registrar(agentes, new AgenteAuto(String.format("car%03d", i), recursos, cfg, maestro,
@@ -82,6 +63,8 @@ public class MainPiso {
                         estancia(cfg, rnd)));
             }
         }
+
+        maestro.sincronizarControl(FotoPiso.construir(piso, cfg, recursos, agentes).aTexto());
 
         for (AgentePiso a : agentes) {
             a.getHilo().start();

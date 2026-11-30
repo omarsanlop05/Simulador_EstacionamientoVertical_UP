@@ -1,5 +1,7 @@
 package cliente;
 
+import modelo.Topologia;
+
 import java.io.*;
 import java.net.Socket;
 import java.nio.charset.StandardCharsets;
@@ -14,11 +16,17 @@ public class ClienteMaestroTCP {
         public final double factor;
         public final boolean pausado;
         public final boolean detenido;
+        public final Topologia topologia;
 
         public EstadoControl(double factor, boolean pausado, boolean detenido) {
+            this(factor, pausado, detenido, null);
+        }
+
+        public EstadoControl(double factor, boolean pausado, boolean detenido, Topologia topologia) {
             this.factor = factor;
             this.pausado = pausado;
             this.detenido = detenido;
+            this.topologia = topologia;
         }
     }
 
@@ -29,6 +37,7 @@ public class ClienteMaestroTCP {
 
     private volatile int idPiso = -1;
     private volatile int mCubiculosAuto;
+    private volatile Topologia topologia = new Topologia(0, 1, List.of());
     private volatile double ultimoFactor = 1.0;
     private volatile boolean pausado;
     private volatile boolean detenido;
@@ -61,12 +70,20 @@ public class ClienteMaestroTCP {
                     out = pw;
                     in = br;
 
-                    String respuesta = enviarLineaInterno("REGISTRAR_PISO:" + mCubiculosAuto);
+                    String registro = idPiso > 0
+                            ? "RECONECTAR_PISO:" + idPiso
+                            : "REGISTRAR_PISO:" + mCubiculosAuto;
+                    String respuesta = enviarLineaInterno(registro);
                     if (respuesta != null && respuesta.startsWith("PISO:")) {
                         int asignado = Integer.parseInt(respuesta.substring(5).trim());
                         if (asignado > 0) {
                             idPiso = asignado;
                             return;
+                        }
+                    } else if (respuesta != null && respuesta.startsWith("ERR:")) {
+                        cerrarSocketInterno();
+                        if (respuesta.contains("límite de pisos configurado alcanzado")) {
+                            throw new IllegalStateException(respuesta.substring(4));
                         }
                     }
                 } catch (IOException | NumberFormatException e) {
@@ -121,8 +138,7 @@ public class ClienteMaestroTCP {
 
     // Entrega un vehículo migrante a otro piso (registro "tipo,id,fase,estancia").
     public boolean migrar(int destino, String rec) {
-        String r = enviarLinea("MIGRAR:" + destino + "," + rec);
-        return r != null && !r.trim().toUpperCase(Locale.ROOT).startsWith("ERROR");
+        return "OK".equals(enviarLinea("MIGRAR:" + destino + "," + rec));
     }
 
     // Registros de vehículos que migraron a este piso (vacío si no hay).
@@ -137,7 +153,21 @@ public class ClienteMaestroTCP {
     // Publica la escena del piso y recibe estado de control (velocidad, pausa, detención).
     public EstadoControl sincronizarControl(String escena) {
         String r = enviarLinea("SINCRONIZAR:" + escena);
-        return parsearControl(r);
+        if (r == null) {
+            return null;
+        }
+        int separador = r.indexOf('|');
+        String controlTexto = separador < 0 ? r : r.substring(0, separador);
+        EstadoControl control = parsearControl(controlTexto);
+        if (separador >= 0 && r.substring(separador + 1).startsWith("TOPO:")) {
+            try {
+                topologia = Topologia.desdeTexto(r.substring(separador + 6));
+            } catch (IllegalArgumentException ignored) {
+                return control;
+            }
+        }
+        return control == null ? null
+                : new EstadoControl(control.factor, control.pausado, control.detenido, topologia);
     }
 
     // Compatibilidad directa: devuelve el factor de velocidad vigente (-1 si no hubo respuesta).
@@ -146,18 +176,25 @@ public class ClienteMaestroTCP {
         return ctrl != null ? ctrl.factor : -1;
     }
 
-    public boolean intentarSubirElevador(int origen, int destino, boolean yaLlamo) {
-        return "OK".equals(enviarLinea("ELEV_SUBIR:" + origen + "," + destino + "," + (yaLlamo ? 1 : 0)));
+    public String intentarSubirElevador(String idViaje, int origen, int destino, boolean yaLlamo) {
+        String respuesta = enviarLinea("ELEV_SUBIR:" + idViaje + "," + origen + "," + destino + ","
+                + (yaLlamo ? 1 : 0));
+        return respuesta == null ? "ESPERAR" : respuesta;
     }
 
-    public boolean intentarBajarElevador(int destino) {
-        return "OK".equals(enviarLinea("ELEV_BAJAR:" + destino));
+    public String intentarBajarElevador(String idViaje, int destino) {
+        String respuesta = enviarLinea("ELEV_BAJAR:" + idViaje + "," + destino);
+        return respuesta == null ? "VIAJANDO" : respuesta;
     }
 
-    public void cancelarElevador(int origen, int destino, boolean enCabina) {
+    public void cancelarElevador(String idViaje) {
         if (estaConectado()) {
-            enviarLinea("ELEV_CANCELAR:" + origen + "," + destino + "," + (enCabina ? 1 : 0));
+            enviarLinea("ELEV_CANCELAR:" + idViaje);
         }
+    }
+
+    public Topologia getTopologia() {
+        return topologia;
     }
 
     // Consulta explícita de control al maestro (si el servidor implementa comando CONTROL).

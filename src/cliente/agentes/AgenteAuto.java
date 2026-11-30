@@ -32,69 +32,119 @@ public class AgenteAuto extends AgentePiso {
             }
 
             if (fase == Fase.SUBIENDO) {
-                // Consultar admisión del piso al maestro (Ap)
-                estadoActual = EstadoBPMN.CONSULTANDO_CUPO_TCP;
-                boolean cupo = intentarGlobal("AP");
-                if (cupo) {
-                    tieneAp = true;
-                }
-                if (!cupo && piso() < pisos()) {
-                    // Sin cupo aquí: cruza el piso y sube por la rampa
+                while (true) {
+                    if (maestro.estaDetenido()) {
+                        return;
+                    }
+                    saliendo = false;
+                    estadoActual = EstadoBPMN.CONSULTANDO_CUPO_TCP;
+                    boolean cupo = intentarGlobal("AP");
+                    tieneAp = cupo;
+                    while (!cupo && !maestro.estaDetenido()) {
+                        int siguiente = siguientePisoActivo();
+                        if (siguiente == 0) {
+                            dormir(100);
+                            cupo = intentarGlobal("AP");
+                            tieneAp = cupo;
+                            continue;
+                        }
+                        estadoActual = EstadoBPMN.CIRCULANDO_CALLE;
+                        recursos.qCallePiso.entrar();
+                        tieneQ = true;
+                        dormir(config.timerCirculacion);
+                        cruzarVehiculo();
+                        estadoActual = EstadoBPMN.SUBIENDO_RAMPA;
+                        dormir(config.timerCirculacion);
+                        recursos.qCallePiso.salir();
+                        tieneQ = false;
+                        if (migrar(siguiente, Fase.SUBIENDO)) {
+                            return;
+                        }
+                        cupo = intentarGlobal("AP");
+                        tieneAp = cupo;
+                    }
+                    if (!cupo) {
+                        return;
+                    }
+
                     estadoActual = EstadoBPMN.CIRCULANDO_CALLE;
                     recursos.qCallePiso.entrar();
                     tieneQ = true;
                     dormir(config.timerCirculacion);
                     cruzarVehiculo();
-                    estadoActual = EstadoBPMN.SUBIENDO_RAMPA;
-                    dormir(config.timerCirculacion);
+
+                    estadoActual = EstadoBPMN.MANIOBRANDO_CUBICULO;
+                    recursos.cuCubiculosAuto.entrar();
+                    tieneCu = true;
+                    recursos.mzZonaManiobra.entrar();
+                    tieneMz = true;
+                    dormir(config.timerEstacionar);
+                    recursos.mzZonaManiobra.salir();
+                    tieneMz = false;
                     recursos.qCallePiso.salir();
                     tieneQ = false;
-                    migrar(piso() + 1, Fase.SUBIENDO);
-                    return;
+
+                    estadoActual = EstadoBPMN.ESTACIONADO_EN_CUBICULO;
+                    boolean aforoDisponible = recursos.aforoPeatones.intentarEntrar();
+                    while (!aforoDisponible && !maestro.estaDetenido()) {
+                        int siguiente = siguientePisoActivo();
+                        if (siguiente == 0) {
+                            dormir(100);
+                            aforoDisponible = recursos.aforoPeatones.intentarEntrar();
+                            continue;
+                        }
+
+                        estadoActual = EstadoBPMN.SALIENDO_CUBICULO;
+                        saliendo = true;
+                        recursos.qCallePiso.entrar();
+                        tieneQ = true;
+                        recursos.mzZonaManiobra.entrar();
+                        tieneMz = true;
+                        dormir(config.timerEstacionar);
+                        recursos.cuCubiculosAuto.salir();
+                        tieneCu = false;
+                        recursos.mzZonaManiobra.salir();
+                        tieneMz = false;
+                        soltarGlobal("AP");
+                        tieneAp = false;
+
+                        estadoActual = EstadoBPMN.CIRCULANDO_CALLE;
+                        dormir(config.timerCirculacion);
+                        cruzarVehiculo();
+                        estadoActual = EstadoBPMN.SUBIENDO_RAMPA;
+                        dormir(config.timerCirculacion);
+                        recursos.qCallePiso.salir();
+                        tieneQ = false;
+                        if (migrar(siguiente, Fase.SUBIENDO)) {
+                            return;
+                        }
+                        break;
+                    }
+                    if (!aforoDisponible) {
+                        if (maestro.estaDetenido()) {
+                            return;
+                        }
+                        continue;
+                    }
+
+                    tieneAforo = true;
+                    visitarUniversidad(recursos.cruceX2);
+                    salirAforo();
+                    estadoActual = EstadoBPMN.SALIENDO_CUBICULO;
+                    saliendo = true;
+                    recursos.qCallePiso.entrar();
+                    tieneQ = true;
+                    recursos.mzZonaManiobra.entrar();
+                    tieneMz = true;
+                    dormir(config.timerEstacionar);
+                    recursos.cuCubiculosAuto.salir();
+                    tieneCu = false;
+                    recursos.mzZonaManiobra.salir();
+                    tieneMz = false;
+                    soltarGlobal("AP");
+                    tieneAp = false;
+                    break;
                 }
-                if (!cupo) {
-                    pedirGlobal("AP"); // último piso: espera sin retener Q
-                    tieneAp = true;
-                }
-
-                estadoActual = EstadoBPMN.CIRCULANDO_CALLE;
-                recursos.qCallePiso.entrar();
-                tieneQ = true;
-                dormir(config.timerCirculacion);
-                cruzarVehiculo();
-
-                // Reservar cubículo Cu y maniobrar en Mz
-                estadoActual = EstadoBPMN.MANIOBRANDO_CUBICULO;
-                recursos.cuCubiculosAuto.entrar();
-                tieneCu = true;
-                recursos.mzZonaManiobra.entrar();
-                tieneMz = true;
-                dormir(config.timerEstacionar);
-                recursos.mzZonaManiobra.salir(); // Mz'
-                tieneMz = false;
-                recursos.qCallePiso.salir();     // Q'
-                tieneQ = false;
-
-                // Estacionado: baja del auto, toma aforo y visita la universidad
-                estadoActual = EstadoBPMN.ESTACIONADO_EN_CUBICULO;
-                entrarAforo(); // espera en el auto si el piso está lleno
-                visitarUniversidad(recursos.cruceX2);
-                salirAforo();
-
-                // Retiro: tomar Q y Mz (orden Q -> Mz), liberar Cu' y Mz', notificar Ap'
-                estadoActual = EstadoBPMN.SALIENDO_CUBICULO;
-                saliendo = true;
-                recursos.qCallePiso.entrar();
-                tieneQ = true;
-                recursos.mzZonaManiobra.entrar();
-                tieneMz = true;
-                dormir(config.timerEstacionar);
-                recursos.cuCubiculosAuto.salir(); // Cu'
-                tieneCu = false;
-                recursos.mzZonaManiobra.salir();  // Mz'
-                tieneMz = false;
-                soltarGlobal("AP");             // Ap'
-                tieneAp = false;
             } else {
                 // BAJANDO: llegó por la rampa desde el piso superior
                 estadoActual = EstadoBPMN.CIRCULANDO_CALLE;
@@ -121,7 +171,7 @@ public class AgenteAuto extends AgentePiso {
                 dormir(config.timerCirculacion);
                 recursos.qCallePiso.salir();
                 tieneQ = false;
-                migrar(piso() - 1, Fase.BAJANDO);
+                migrarAlPisoAnterior(Fase.BAJANDO);
             }
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();

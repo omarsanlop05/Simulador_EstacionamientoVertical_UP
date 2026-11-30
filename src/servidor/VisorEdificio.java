@@ -271,9 +271,9 @@ public class VisorEdificio extends JPanel {
         } else {
             g.setColor(new Color(220, 224, 226));
             g.fillRect(895, 345, 70, 70);
-            float[] dash = {4f, 4f};
+            float[] dashCabina = {4f, 4f};
             g.setColor(Color.GRAY);
-            g.setStroke(new BasicStroke(1.2f, BasicStroke.CAP_BUTT, BasicStroke.JOIN_MITER, 10f, dash, 0f));
+            g.setStroke(new BasicStroke(1.2f, BasicStroke.CAP_BUTT, BasicStroke.JOIN_MITER, 10f, dashCabina, 0f));
             g.drawRect(895, 345, 70, 70);
             g.setStroke(new BasicStroke(1f));
         }

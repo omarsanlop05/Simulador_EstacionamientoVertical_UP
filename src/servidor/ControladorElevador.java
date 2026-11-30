@@ -1,21 +1,32 @@
 package servidor;
 
 import modelo.ConfiguracionSimulador;
-import java.util.*;
+import java.util.HashMap;
+import java.util.Map;
+import java.util.Objects;
 
 public class ControladorElevador implements Runnable {
+    private static final class Viaje {
+        private final int propietario;
+        private final int origen;
+        private final int destino;
+        private boolean abordo;
+
+        private Viaje(int propietario, int origen, int destino) {
+            this.propietario = propietario;
+            this.origen = origen;
+            this.destino = destino;
+        }
+    }
+
     private final RecursosMaestro recursosM;
     private final ConfiguracionSimulador cfg;
     private final Object lock = new Object();
+    private final Map<String, Viaje> viajes = new HashMap<>();
 
-    // Llamadas pendientes por piso (piso -> cantidad de agentes esperando)
-    private final Map<Integer, Integer> llamadasPorPiso = new HashMap<>();
-    // Destinos de los pasajeros actualmente dentro de la cabina
-    private final List<Integer> destinosCabina = new ArrayList<>();
-
-    private volatile int pisoActual = 0;          // 0 = Universidad, 1..N = Estacionamiento
-    private volatile boolean puertasAbiertas = false;
-    private volatile int direccion = 0;           // -1 bajando a 0, 0 detenido, +1 subiendo a N
+    private volatile int pisoActual = 0;
+    private volatile boolean puertasAbiertas;
+    private volatile int direccion;
 
     public ControladorElevador(RecursosMaestro recursosM, ConfiguracionSimulador cfg) {
         this.recursosM = recursosM;
@@ -25,53 +36,85 @@ public class ControladorElevador implements Runnable {
     public int getPisoActual() { return pisoActual; }
     public boolean isPuertasAbiertas() { return puertasAbiertas; }
     public int getDireccion() { return direccion; }
-    public int getOcupados() { synchronized (lock) { return destinosCabina.size(); } }
+
+    public int getOcupados() {
+        synchronized (lock) {
+            return (int) viajes.values().stream().filter(v -> v.abordo).count();
+        }
+    }
+
     public int getCapacidad() { return cfg.mCabinaElevador; }
 
-    // Intento no bloqueante de abordar: registra llamada si no puede subir aún
-    public boolean intentarAbordar(int origen, int destino, boolean yaLlamo) {
+    public String intentarAbordar(int propietario, String idViaje, int origen, int destino, boolean yaLlamo) {
         synchronized (lock) {
-            if (!yaLlamo) {
-                llamadasPorPiso.merge(origen, 1, Integer::sum);
-                lock.notifyAll();
+            if (!recursosM.pisoActivo(propietario)
+                    || (origen != 0 && !recursosM.pisoActivo(origen))
+                    || (destino != 0 && !recursosM.pisoActivo(destino))) {
+                return "CANCELADO";
             }
-            if (pisoActual == origen && puertasAbiertas && destinosCabina.size() < cfg.mCabinaElevador) {
-                int esp = llamadasPorPiso.getOrDefault(origen, 0);
-                if (esp <= 1) llamadasPorPiso.remove(origen);
-                else llamadasPorPiso.put(origen, esp - 1);
-
-                destinosCabina.add(destino);
-                recursosM.ecCabinaElevador.intentarEntrar();
-                return true;
-            }
-            return false;
-        }
-    }
-
-    // Intento no bloqueante de descender en el piso destino
-    public boolean intentarDescender(int destino) {
-        synchronized (lock) {
-            if (pisoActual == destino && puertasAbiertas) {
-                destinosCabina.remove(Integer.valueOf(destino));
-                recursosM.ecCabinaElevador.salir();
-                return true;
-            }
-            return false;
-        }
-    }
-
-    // Limpieza si un hilo agente es interrumpido
-    public void cancelar(int origen, int destino, boolean enCabina) {
-        synchronized (lock) {
-            if (enCabina) {
-                if (destinosCabina.remove(Integer.valueOf(destino))) {
-                    recursosM.ecCabinaElevador.salir();
+            Viaje viaje = viajes.get(idViaje);
+            if (viaje == null) {
+                if (yaLlamo) {
+                    return "CANCELADO";
                 }
-            } else {
-                int esp = llamadasPorPiso.getOrDefault(origen, 0);
-                if (esp <= 1) llamadasPorPiso.remove(origen);
-                else llamadasPorPiso.put(origen, esp - 1);
+                viaje = new Viaje(propietario, origen, destino);
+                viajes.put(idViaje, viaje);
+                lock.notifyAll();
+            } else if (viaje.propietario != propietario || viaje.origen != origen || viaje.destino != destino) {
+                return "CANCELADO";
             }
+            if (!viaje.abordo && pisoActual == origen && puertasAbiertas
+                    && ocupadosInterno() < cfg.mCabinaElevador) {
+                if (!recursosM.ecCabinaElevador.intentarEntrar()) {
+                    return "ESPERAR";
+                }
+                viaje.abordo = true;
+                return "OK";
+            }
+            return "ESPERAR";
+        }
+    }
+
+    public String intentarDescender(int propietario, String idViaje, int destino) {
+        synchronized (lock) {
+            Viaje viaje = viajes.get(idViaje);
+            if (viaje == null || viaje.propietario != propietario || viaje.destino != destino || !viaje.abordo) {
+                return "CANCELADO";
+            }
+            if (destino != 0 && !recursosM.pisoActivo(destino)) {
+                retirarViaje(idViaje, viaje);
+                return "CANCELADO";
+            }
+            if (pisoActual != destino || !puertasAbiertas) {
+                return "VIAJANDO";
+            }
+            retirarViaje(idViaje, viaje);
+            return "OK";
+        }
+    }
+
+    public void cancelar(String idViaje) {
+        synchronized (lock) {
+            Viaje viaje = viajes.get(idViaje);
+            if (viaje != null) {
+                retirarViaje(idViaje, viaje);
+            }
+        }
+    }
+
+    public void desconectarPiso(int piso) {
+        synchronized (lock) {
+            viajes.entrySet().removeIf(entry -> {
+                Viaje viaje = entry.getValue();
+                if (viaje.propietario != piso && viaje.origen != piso && viaje.destino != piso) {
+                    return false;
+                }
+                if (viaje.abordo) {
+                    recursosM.ecCabinaElevador.liberar(1);
+                }
+                return true;
+            });
+            lock.notifyAll();
         }
     }
 
@@ -79,32 +122,35 @@ public class ControladorElevador implements Runnable {
     public void run() {
         try {
             while (!Thread.currentThread().isInterrupted()) {
-                int accion; // 0 = esperar, 1 = abrir puertas aquí, 2 = moverse
+                boolean abrir;
                 synchronized (lock) {
-                    if (destinosCabina.isEmpty() && llamadasPorPiso.isEmpty()) {
+                    if (viajes.isEmpty()) {
                         direccion = 0;
                         puertasAbiertas = false;
                         lock.wait(200);
                         continue;
                     }
-                    boolean alguienBaja = destinosCabina.contains(pisoActual);
-                    boolean alguienSube = llamadasPorPiso.getOrDefault(pisoActual, 0) > 0
-                            && destinosCabina.size() < cfg.mCabinaElevador;
-
-                    if (alguienBaja || alguienSube) {
-                        accion = 1;
+                    abrir = debeAbrir();
+                    if (abrir) {
+                        puertasAbiertas = true;
                     } else {
+                        puertasAbiertas = false;
                         direccion = calcularSiguienteDireccion();
-                        accion = 2;
+                        if (direccion == 0) {
+                            lock.wait(200);
+                            continue;
+                        }
                     }
                 }
 
-                if (accion == 1) {
-                    puertasAbiertas = true;
-                    dormirVirtual(cfg.timerPuertasElevador); // Ventana para bajar y subir en grupo
-                    puertasAbiertas = false;
+                if (abrir) {
+                    dormirVirtual(cfg.timerPuertasElevador);
+                    synchronized (lock) {
+                        puertasAbiertas = false;
+                        lock.notifyAll();
+                    }
                 } else {
-                    dormirVirtual(cfg.tElevador); // Traslado entre pisos
+                    dormirVirtual(cfg.tElevador);
                     synchronized (lock) {
                         pisoActual += direccion;
                     }
@@ -115,20 +161,35 @@ public class ControladorElevador implements Runnable {
         }
     }
 
-    private int calcularSiguienteDireccion() {
-        int maxPiso = Math.max(1, recursosM.getPisosRegistrados());
-        if (direccion == 0) direccion = 1;
+    private int ocupadosInterno() {
+        return (int) viajes.values().stream().filter(v -> v.abordo).count();
+    }
 
-        boolean hayArriba = destinosCabina.stream().anyMatch(d -> d > pisoActual)
-                || llamadasPorPiso.keySet().stream().anyMatch(p -> p > pisoActual);
-        boolean hayAbajo = destinosCabina.stream().anyMatch(d -> d < pisoActual)
-                || llamadasPorPiso.keySet().stream().anyMatch(p -> p < pisoActual);
-
-        if (direccion > 0) {
-            return (hayArriba && pisoActual < maxPiso) ? 1 : -1;
-        } else {
-            return (hayAbajo && pisoActual > 0) ? -1 : 1;
+    private boolean debeAbrir() {
+        if (viajes.values().stream().anyMatch(v -> v.abordo && v.destino == pisoActual)) {
+            return true;
         }
+        return ocupadosInterno() < cfg.mCabinaElevador
+                && viajes.values().stream().anyMatch(v -> !v.abordo && v.origen == pisoActual);
+    }
+
+    private int calcularSiguienteDireccion() {
+        boolean arriba = viajes.values().stream().anyMatch(v ->
+                (v.abordo ? v.destino : v.origen) > pisoActual);
+        boolean abajo = viajes.values().stream().anyMatch(v ->
+                (v.abordo ? v.destino : v.origen) < pisoActual);
+        if (direccion > 0 && arriba) return 1;
+        if (direccion < 0 && abajo) return -1;
+        if (arriba) return 1;
+        if (abajo) return -1;
+        return 0;
+    }
+
+    private void retirarViaje(String idViaje, Viaje viaje) {
+        if (viajes.remove(idViaje, viaje) && viaje.abordo) {
+            recursosM.ecCabinaElevador.liberar(1);
+        }
+        lock.notifyAll();
     }
 
     private void dormirVirtual(int ms) throws InterruptedException {

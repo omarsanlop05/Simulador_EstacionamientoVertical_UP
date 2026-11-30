@@ -7,6 +7,8 @@ import modelo.ConfiguracionSimulador;
 import modelo.CrucePeatonalMonitor;
 import modelo.EstadoBPMN;
 
+import java.util.UUID;
+
 // Base de los agentes que corren dentro de un piso (cliente):
 // usan los buffers locales del piso y consultan al maestro por TCP.
 public abstract class AgentePiso extends AgenteBase {
@@ -39,7 +41,19 @@ public abstract class AgentePiso extends AgenteBase {
     public boolean isMigrado() { return migrado; }
     public int getEstancia() { return estancia; }
     protected int piso() { return maestro.getIdPiso(); }
-    protected int pisos() { return config.pisos; }
+    protected int siguientePisoActivo() { return maestro.getTopologia().siguientePiso(piso()); }
+    protected int pisoAnteriorActivo() { return maestro.getTopologia().pisoAnterior(piso()); }
+
+    protected boolean migrarAlPisoAnterior(Fase f) throws InterruptedException {
+        while (!maestro.estaDetenido()) {
+            int anterior = pisoAnteriorActivo();
+            if (anterior > 0 && migrar(anterior, f)) {
+                return true;
+            }
+            dormir(100);
+        }
+        return false;
+    }
 
     private final java.util.Set<String> globalesRetenidos = java.util.concurrent.ConcurrentHashMap.newKeySet();
 
@@ -80,17 +94,17 @@ public abstract class AgentePiso extends AgenteBase {
     }
 
     // Migra este vehículo a otro piso vía el maestro y marca el hilo local como migrado.
-    protected void migrar(int destino, Fase f) throws InterruptedException {
+    protected boolean migrar(int destino, Fase f) throws InterruptedException {
         String rec = tipoCorto() + "," + id + "," + f + "," + estancia;
         for (int intento = 0; intento < 5 && !maestro.estaDetenido(); intento++) {
             if (maestro.migrar(destino, rec)) {
                 System.out.println("[Piso " + piso() + "] " + id + " -> piso " + destino + " (" + f + ")");
                 migrado = true;
-                return;
+                return true;
             }
             Thread.sleep(200);
         }
-        migrado = true;
+        return false;
     }
 
     protected String tipoCorto() {
@@ -125,75 +139,93 @@ public abstract class AgentePiso extends AgenteBase {
     protected void visitarUniversidad(CrucePeatonalMonitor x) throws InterruptedException {
         boolean tieneEw = false;
         boolean enCabina = false;
+        boolean solicitudPendiente = false;
         int pisoActual = piso();
-        int orig = pisoActual;
-        int dest = 0; // 0 = Universidad
+        int origen = pisoActual;
+        int destino = 0;
+        String viajeActivo = null;
+        String prefijoViaje = UUID.randomUUID().toString();
         aPie = true;
         try {
             cruzarComoPeaton(x);
-
-            // 1. Fila de espera del elevador (Ew)
             estadoActual = EstadoBPMN.ESPERANDO_ELEVADOR;
             recursos.ewEsperaElevador.entrar();
             tieneEw = true;
             dormir(400);
 
-            // 2. Espera a que el elevador llegue a este piso y abra puertas (Ec)
+            viajeActivo = prefijoViaje + ":ida";
+            solicitudPendiente = true;
             estadoActual = EstadoBPMN.ESPERANDO_PUERTAS_ELEVADOR;
-            boolean yaLlamo = false;
-            while (!maestro.intentarSubirElevador(orig, dest, yaLlamo)) {
-                yaLlamo = true;
-                maestro.esperarSiPausado();
-                Thread.sleep(100);
-            }
+            esperarAbordaje(viajeActivo, origen, destino);
+            solicitudPendiente = false;
             enCabina = true;
             recursos.ewEsperaElevador.salir();
             tieneEw = false;
-            salirAforo(); // sale del piso dentro de la cabina
+            salirAforo();
 
-            // 3. Viaja en grupo hasta que el elevador abra puertas en Universidad (piso 0)
             estadoActual = EstadoBPMN.EN_CABINA_ELEVADOR;
-            while (!maestro.intentarBajarElevador(dest)) {
-                maestro.esperarSiPausado();
-                Thread.sleep(100);
-            }
+            esperarDescenso(viajeActivo, destino);
             enCabina = false;
+            viajeActivo = null;
 
-            // 4. Estancia en Universidad
             estadoActual = EstadoBPMN.PERMANECIENDO_UNIVERSIDAD;
             dormir(estancia);
 
-            // 5. Regreso desde Universidad (0) hacia este piso (pisoActual)
-            orig = 0;
-            dest = pisoActual;
+            origen = 0;
+            destino = pisoActual;
             entrarAforo();
+            viajeActivo = prefijoViaje + ":vuelta";
+            solicitudPendiente = true;
             estadoActual = EstadoBPMN.ESPERANDO_PUERTAS_ELEVADOR;
-            yaLlamo = false;
-            while (!maestro.intentarSubirElevador(orig, dest, yaLlamo)) {
-                yaLlamo = true;
-                maestro.esperarSiPausado();
-                Thread.sleep(100);
-            }
+            esperarAbordaje(viajeActivo, origen, destino);
+            solicitudPendiente = false;
             enCabina = true;
 
             estadoActual = EstadoBPMN.EN_CABINA_ELEVADOR;
-            while (!maestro.intentarBajarElevador(dest)) {
-                maestro.esperarSiPausado();
-                Thread.sleep(100);
-            }
+            esperarDescenso(viajeActivo, destino);
             enCabina = false;
-
+            viajeActivo = null;
             cruzarComoPeaton(x);
         } finally {
             if (tieneEw) {
                 recursos.ewEsperaElevador.salir();
             }
-            if (enCabina) {
-                maestro.cancelarElevador(orig, dest, true);
-            } else if (estadoActual == EstadoBPMN.ESPERANDO_PUERTAS_ELEVADOR) {
-                maestro.cancelarElevador(orig, dest, false);
+            if ((enCabina || solicitudPendiente) && viajeActivo != null) {
+                maestro.cancelarElevador(viajeActivo);
             }
             aPie = false;
+        }
+    }
+
+    private void esperarAbordaje(String idViaje, int origen, int destino) throws InterruptedException {
+        boolean yaLlamo = false;
+        while (true) {
+            String respuesta = maestro.intentarSubirElevador(idViaje, origen, destino, yaLlamo);
+            if ("OK".equals(respuesta)) {
+                return;
+            }
+            if ("CANCELADO".equals(respuesta)) {
+                estadoActual = EstadoBPMN.FINALIZADO;
+                throw new InterruptedException("Viaje de elevador cancelado");
+            }
+            yaLlamo = true;
+            maestro.esperarSiPausado();
+            Thread.sleep(100);
+        }
+    }
+
+    private void esperarDescenso(String idViaje, int destino) throws InterruptedException {
+        while (true) {
+            String respuesta = maestro.intentarBajarElevador(idViaje, destino);
+            if ("OK".equals(respuesta)) {
+                return;
+            }
+            if ("CANCELADO".equals(respuesta)) {
+                estadoActual = EstadoBPMN.FINALIZADO;
+                throw new InterruptedException("Viaje de elevador cancelado");
+            }
+            maestro.esperarSiPausado();
+            Thread.sleep(100);
         }
     }
 

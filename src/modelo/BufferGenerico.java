@@ -51,6 +51,22 @@ public class BufferGenerico {
         }
     }
 
+    public synchronized int liberar(int cantidad) {
+        int liberados = Math.min(Math.max(cantidad, 0), ocupados);
+        int pendientes = liberados;
+        for (int i = 0; i < lugares.length && pendientes > 0; i++) {
+            if (lugares[i] != null) {
+                lugares[i] = null;
+                pendientes--;
+            }
+        }
+        ocupados -= liberados;
+        if (liberados > 0) {
+            notifyAll();
+        }
+        return liberados;
+    }
+
     private void registrarLugar() {
         for (int i = 0; i < lugares.length; i++) {
             if (lugares[i] == null) {

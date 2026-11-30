@@ -13,8 +13,10 @@ import java.net.ServerSocket;
 import java.net.Socket;
 import java.net.SocketException;
 import java.nio.charset.StandardCharsets;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 
@@ -25,6 +27,8 @@ public class ServidorMaestroTCP extends AgenteBase {
     private final int puerto;
     private final RecursosMaestro recursosM;
     private final Set<Socket> sesionesActivas = ConcurrentHashMap.newKeySet();
+    private final Object lockRegistro = new Object();
+    private final Map<Integer, ManejadorPiso> sesionesPorPiso = new HashMap<>();
     private volatile boolean activo = true;
     private ServerSocket serverSocket;
 
@@ -109,7 +113,11 @@ public class ServidorMaestroTCP extends AgenteBase {
                 sesionesActivas.remove(socket);
                 if (idPiso > 0) {
                     recursosM.liberarTodo(idPiso, sostenidos);
-                    recursosM.desconectarPiso(idPiso);
+                    synchronized (lockRegistro) {
+                        if (sesionesPorPiso.remove(idPiso, this)) {
+                            recursosM.desconectarPiso(idPiso);
+                        }
+                    }
                 }
                 try {
                     socket.close();
@@ -123,15 +131,36 @@ public class ServidorMaestroTCP extends AgenteBase {
             return switch (partes[0]) {
                 case "REGISTRAR_PISO" -> {
                     int mCu = 4;
-                    if (partes.length > 1) {
-                        try {
+                    try {
+                        if (partes.length > 1) {
                             mCu = Math.max(1, Integer.parseInt(partes[1].trim()));
-                        } catch (NumberFormatException ignored) {
                         }
+                        synchronized (lockRegistro) {
+                            idPiso = recursosM.registrarPiso(mCu);
+                            sesionesPorPiso.put(idPiso, this);
+                        }
+                        Thread.currentThread().setName("Sesion-Piso-" + idPiso);
+                        yield "PISO:" + idPiso;
+                    } catch (IllegalArgumentException | IllegalStateException e) {
+                        yield "ERR:" + e.getMessage();
                     }
-                    idPiso = recursosM.registrarPiso(mCu);
-                    Thread.currentThread().setName("Sesion-Piso-" + idPiso);
-                    yield "PISO:" + idPiso;
+                }
+                case "RECONECTAR_PISO" -> {
+                    try {
+                        int solicitado = Integer.parseInt(partes[1].trim());
+                        synchronized (lockRegistro) {
+                            if (sesionesPorPiso.containsKey(solicitado)
+                                    || !recursosM.reconectarPiso(solicitado)) {
+                                yield "ERR:PISO_NO_DISPONIBLE";
+                            }
+                            idPiso = solicitado;
+                            sesionesPorPiso.put(idPiso, this);
+                        }
+                        Thread.currentThread().setName("Sesion-Piso-" + idPiso);
+                        yield "PISO:" + idPiso;
+                    } catch (RuntimeException e) {
+                        yield "ERR:FORMATO_RECONEXION";
+                    }
                 }
                 case "PEDIR" -> {
                     if (idPiso < 1 || partes.length < 2) {
@@ -160,8 +189,8 @@ public class ServidorMaestroTCP extends AgenteBase {
                     if (coma > 0) {
                         try {
                             int destino = Integer.parseInt(payload.substring(0, coma).trim());
-                            recursosM.encolarMigracion(destino, payload.substring(coma + 1));
-                            yield "OK";
+                            yield recursosM.encolarMigracion(destino, payload.substring(coma + 1))
+                                    ? "OK" : "ERR:PISO_INACTIVO";
                         } catch (NumberFormatException e) {
                             yield "ERR:FORMATO";
                         }
@@ -178,25 +207,43 @@ public class ServidorMaestroTCP extends AgenteBase {
                     if (idPiso > 0 && partes.length > 1) {
                         recursosM.publicarEscena(idPiso, Escena.desdeTexto(partes[1]));
                     }
-                    yield String.valueOf(recursosM.factor());
+                    String control = String.format(Locale.US, "CONTROL:%.2f,%s",
+                            recursosM.factor(), recursosM.isPausado() ? "PAUSA" : "ACTIVO");
+                    yield control + "|TOPO:" + recursosM.getTopologia().aTexto();
                 }
                 case "ELEV_SUBIR" -> {
-                    // Formato: ELEV_SUBIR:origen,destino,yaLlamo(1/0)
-                    String[] p = partes[1].split(",");
-                    int orig = Integer.parseInt(p[0]);
-                    int dest = Integer.parseInt(p[1]);
-                    boolean yaLlamo = "1".equals(p[2]);
-                    yield recursosM.elevador.intentarAbordar(orig, dest, yaLlamo) ? "OK" : "ESPERAR";
+                    if (idPiso < 1 || partes.length < 2) {
+                        yield "ERR:NO_REGISTRADO";
+                    }
+                    String[] p = partes[1].split(",", -1);
+                    if (p.length != 4) {
+                        yield "ERR:FORMATO";
+                    }
+                    try {
+                        yield recursosM.elevador.intentarAbordar(idPiso, p[0], Integer.parseInt(p[1]),
+                                Integer.parseInt(p[2]), "1".equals(p[3]));
+                    } catch (NumberFormatException e) {
+                        yield "ERR:FORMATO";
+                    }
                 }
                 case "ELEV_BAJAR" -> {
-                    // Formato: ELEV_BAJAR:destino
-                    int dest = Integer.parseInt(partes[1].trim());
-                    yield recursosM.elevador.intentarDescender(dest) ? "OK" : "VIAJANDO";
+                    if (idPiso < 1 || partes.length < 2) {
+                        yield "ERR:NO_REGISTRADO";
+                    }
+                    String[] p = partes[1].split(",", -1);
+                    if (p.length != 2) {
+                        yield "ERR:FORMATO";
+                    }
+                    try {
+                        yield recursosM.elevador.intentarDescender(idPiso, p[0], Integer.parseInt(p[1]));
+                    } catch (NumberFormatException e) {
+                        yield "ERR:FORMATO";
+                    }
                 }
                 case "ELEV_CANCELAR" -> {
-                    // Formato: ELEV_CANCELAR:origen,destino,enCabina(1/0)
-                    String[] p = partes[1].split(",");
-                    recursosM.elevador.cancelar(Integer.parseInt(p[0]), Integer.parseInt(p[1]), "1".equals(p[2]));
+                    if (partes.length > 1) {
+                        recursosM.elevador.cancelar(partes[1].trim());
+                    }
                     yield "OK";
                 }
                 default -> "ERR:COMANDO_DESCONOCIDO";
